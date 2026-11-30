@@ -2531,17 +2531,25 @@ def _format_transcript(entries):
     return "\n".join(f"{names[speaker]}: {' '.join(text.split())}" for speaker, text in entries)
 
 
+SUMMARY_MIN_DEADLINE_S = 10.0   # Google refuses a request deadline shorter than this (400)
+
+
 def _generate_summary(prompt, timeout):
     """SUMMARY_MODEL's reply text. Raises TimeoutError after `timeout` seconds: the
     call runs on a daemon thread, so a stalled connection (DNS, Wi-Fi) can't hold
-    up a stop, and the HTTP request itself has the same timeout."""
+    up a stop. The HTTP request's own deadline is the same, but never under
+    SUMMARY_MIN_DEADLINE_S: with the MVP's 10 s stop budget the save at a stop asked
+    for 8 s, and Google answered every one with "400 Manually set deadline 8s is too
+    short. Minimum allowed deadline is 10s", so nothing was saved at a clean stop
+    (ember-001, 2026-11-29). Ember still waits only `timeout`."""
     reply = {}
 
     def call():
         try:
             client = genai.Client(
                 api_key=API_KEY,
-                http_options={"api_version": "v1alpha", "timeout": int(timeout * 1000)},
+                http_options={"api_version": "v1alpha",
+                              "timeout": int(max(timeout, SUMMARY_MIN_DEADLINE_S) * 1000)},
             )
             reply["text"] = client.models.generate_content(model=SUMMARY_MODEL, contents=prompt).text
         except Exception as e:
