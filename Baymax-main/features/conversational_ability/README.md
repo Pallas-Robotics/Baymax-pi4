@@ -392,7 +392,9 @@ a reply when Gemini reports words and that detector heard less than
 before them. The check is repeated for each part of the reply, so speech the detector
 reports a moment later releases it; otherwise the reply is dropped at the end of the
 turn and logged: `[ADDRESS] Gemini heard '¿Qué?' but the microphone picked up no
-speech; dropped reply: ...`.
+speech (0.00 s of speech in the 15 s before); dropped reply: ...`. A reply that plays
+after less than 0.5 s of detected speech is noted too (`[ADDRESS] Short utterance:
+...`), so a limit that is too strict would show up in the log.
 
 The reply plays as before whenever the detector can't tell
 (`VoiceFeed.speech_since` returns None): voice recognition is off or its models are

@@ -58,9 +58,12 @@ class UnheardTests(unittest.TestCase):
     def test_words_nobody_said_get_no_reply(self):
         g, clock, log, asked = self.gate([False])
         self.assertEqual(turn(g, ["¿Qué?"], "¡Hola! ¿En qué puedo ayudarte hoy?"), [])
-        self.assertIn("the microphone picked up no speech", log.call_args[0][0])
+        self.assertIn("the microphone picked up no speech;", log.call_args[0][0])
         self.assertIn("¿Qué?", log.call_args[0][0])
         self.assertEqual(asked[0], 1000.0 - addressing.LISTEN_BACK_S)   # from before Gemini's words
+        g.unheard = lambda since: "0.03 s of speech in the 15 s before"      # the runtime's detail
+        self.assertEqual(turn(g, ["de"]), [])
+        self.assertIn("picked up no speech (0.03 s of speech in the 15 s before);", log.call_args[0][0])
 
     def test_someone_speaking_is_answered_as_before(self):
         g, _, log, _ = self.gate([True])
@@ -113,16 +116,23 @@ class UnheardTests(unittest.TestCase):
     def test_runtime_check_only_on_gemini_3_and_only_when_the_detector_can_tell(self):
         heard = [0.0]
         models = SimpleNamespace(answers_room_noise=lambda: True)
-        ns = {"os": os, "live_models": models, "UNHEARD_MIN_SPEECH_S": 0.06,
-              "_people": SimpleNamespace(speech_since=lambda since: heard[0])}
+        printed = []
+        ns = {"os": os, "live_models": models, "UNHEARD_MIN_SPEECH_S": 0.06, "UNHEARD_NOTE_BELOW_S": 0.5,
+              "_people": SimpleNamespace(speech_since=lambda since: heard[0]),
+              "time": SimpleNamespace(monotonic=lambda: 1000.0), "print": lambda *a, **k: printed.append(a[0])}
         load_function("_nobody_spoke_since", ns)
         check = ns["_nobody_spoke_since"]
         with patch.dict(os.environ, {}, clear=True):
-            self.assertTrue(check(985.0))             # the detector listened and heard nothing
+            self.assertEqual(check(985.0), "0.00 s of speech in the 15 s before")   # listened, heard nothing
             heard[0] = 0.032
             self.assertTrue(check(985.0))             # one stray frame is not someone speaking
+            self.assertEqual(printed, [])
             heard[0] = 0.4
-            self.assertFalse(check(985.0))            # "stop"
+            self.assertFalse(check(985.0))            # "stop": answered, and noted as a short one
+            self.assertIn("0.40 s of speech", printed[0])
+            heard[0] = 2.5
+            self.assertFalse(check(985.0))
+            self.assertEqual(len(printed), 1)
             heard[0] = None
             self.assertFalse(check(985.0))            # can't tell: the reply plays
             heard[0] = 0.0

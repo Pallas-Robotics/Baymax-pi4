@@ -120,6 +120,7 @@ class AddressGate:
         self.enabled = enabled
         self.side = side or (lambda: False)  # () -> people are talking to each other now
         # (since) -> the robot's own microphone evidently picked up no speech since then
+        # (True, or a few words on what it did pick up, for the log)
         self.unheard = unheard or (lambda since: False)
         self.follow_up = follow_up_seconds() if follow_up is None else follow_up
         self.clock = clock
@@ -237,7 +238,7 @@ class AddressGate:
         if self._heard_at is None:
             return False
         try:
-            return bool(self.unheard(self._heard_at - LISTEN_BACK_S))
+            return self.unheard(self._heard_at - LISTEN_BACK_S)   # False, or what it did hear
         except Exception:
             return False             # never let this check stop Ember from answering
 
@@ -310,7 +311,8 @@ class AddressGate:
             self._turn_from, self._turn_at = len(self._heard), None
             self._decision, self._held, self._held_text = None, [], []
         if dropped and unheard:
-            self.log(f"[ADDRESS] Gemini heard {said[:40]!r} but the microphone picked up no speech; "
+            detail = f" ({unheard})" if isinstance(unheard, str) else ""
+            self.log(f"[ADDRESS] Gemini heard {said[:40]!r} but the microphone picked up no speech{detail}; "
                      f"dropped reply: {text or '(audio only)'}", flush=True)
         elif dropped:
             why = " (people talking to each other)" if self._side() else ""

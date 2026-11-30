@@ -486,16 +486,25 @@ from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
 from features.conversational_ability.session import connection_lost, handle_received_at, not_tried
 UNHEARD_MIN_SPEECH_S = 0.06   # two frames of the robot's own speech detector: someone spoke
+UNHEARD_NOTE_BELOW_S = 0.5    # a reply to less speech than this is noted in the log
 
 
 def _nobody_spoke_since(since):
     """AddressGate's `unheard`: Gemini 3 reports words, but the robot's own speech detector
-    heard none since `since` (time.monotonic()). False whenever that can't be told, and on
-    Gemini 2.5, which doesn't answer room noise. BAYMAX_UNHEARD_GATE=0 turns it off."""
+    heard none since `since` (time.monotonic()): then what it did hear, for the log. False
+    whenever that can't be told, and on Gemini 2.5, which doesn't answer room noise.
+    BAYMAX_UNHEARD_GATE=0 turns it off."""
     if os.getenv("BAYMAX_UNHEARD_GATE", "1") == "0" or not live_models.answers_room_noise():
         return False
     heard = _people.speech_since(since)
-    return heard is not None and heard < UNHEARD_MIN_SPEECH_S
+    if heard is None:
+        return False
+    if heard < UNHEARD_MIN_SPEECH_S:
+        return f"{heard:.2f} s of speech in the {time.monotonic() - since:.0f} s before"   # the log's detail
+    if heard < UNHEARD_NOTE_BELOW_S:
+        # Close to the limit: logged so a threshold that is too strict shows up in the field.
+        print(f"[ADDRESS] Short utterance: the microphone picked up {heard:.2f} s of speech; replying.", flush=True)
+    return False
 
 
 # People recognition also holds replies while people talk to each other (conversation.py),
