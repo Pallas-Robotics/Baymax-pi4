@@ -1136,7 +1136,7 @@ class RealTimeThreadTests(unittest.TestCase):
               "_initiation_ts_lock": threading.Lock(), "_last_loud_mic_ts": 0.0,
               "sd": SimpleNamespace(InputStream=Stream), "SEND_SAMPLE_RATE": 48000, "CHUNK_SIZE": 960, "MIC_BUFFER_S": .2,
               "_playback_lock": threading.Lock(), "_playback_buffer": b"", "_transcript_lock": threading.Lock(),
-              "_transcript": [], "_transcript_saved": 0, "_mic_statuses": 0, "_mic_statuses_shown": 0}
+              "_transcript": [], "_transcript_saved": 0, "_journal": None, "_mic_statuses": 0, "_mic_statuses_shown": 0}
         with patch("test_public_core_integration.CORE", V10):
             for name in ("listen_audio", "monitor_queues"):
                 load_function(name, ns)

@@ -624,6 +624,32 @@ _VOICE_ANALYSIS_TRANSCRIPT = os.getenv("BAYMAX_VOICE_ANALYSIS", "1") != "0"
 # Capped like the audio it goes with (DAY_UTTERANCE_RETENTION_DAYS) on a robot
 # that runs for days: 50,000 fragments are a few days of talk.
 _transcript_user = collections.deque(maxlen=50000)  # the user's fragments, for voice analysis only
+# The unsaved conversation on disk, so a power cut loses about a second of it instead of
+# everything since the last save (features/memory_palace/journal.py). Set at startup.
+_journal = None
+
+
+def _recover_unsaved_conversation():
+    """At startup: what the last run heard but never saved (power cut, crash, kill) becomes
+    unsaved conversation again, and the memory saver stores it like any other. Then the
+    journal starts for this run."""
+    global _journal, _transcript_unsaved_chars
+    from features.memory_palace import journal
+    if not journal.enabled():
+        return 0
+    path = os.path.join(DATA_DIR, journal.FILE_NAME)
+    recovered = journal.load(path)
+    with _transcript_lock:
+        _journal = journal.Journal(path)
+        if recovered:
+            _transcript[:0] = recovered
+            _transcript_unsaved_chars += sum(len(text) for _, text in recovered)
+        _journal.rewrite(_transcript[_transcript_saved:])
+    if recovered:
+        turns = sum(1 for speaker, _ in recovered if speaker == "user")
+        print(f"[MEMORY] Recovered {len(recovered)} utterances ({turns} from the person) that the last run "
+              "ended without saving (power cut or crash); they will be saved as memories now.", flush=True)
+    return len(recovered)
 
 
 def _transcript_add(speaker, text):
@@ -634,10 +660,13 @@ def _transcript_add(speaker, text):
     if not text or not text.strip():
         return
     with _transcript_lock:
-        if len(_transcript) > _transcript_claimed and _transcript[-1][0] == speaker:
+        extends = len(_transcript) > _transcript_claimed and _transcript[-1][0] == speaker
+        if extends:
             _transcript[-1][1] += text
         else:
             _transcript.append([speaker, text])
+        if _journal is not None:
+            _journal.add(speaker, text, not extends)   # on disk within a second (journal.py)
         _transcript_unsaved_chars += len(text)
         _transcript_last_ts = time.monotonic()
         if speaker == "user" and _VOICE_ANALYSIS_TRANSCRIPT:
@@ -655,6 +684,8 @@ def _transcript_add(speaker, text):
                     oldest[1] = oldest[1][cut:]
                 _transcript_unsaved_chars -= cut
                 dropped += cut
+            if _journal is not None:
+                _journal.rewrite(_transcript[_transcript_saved:])
             print(f"[MEMORY] Dropped the oldest {dropped} characters of unsaved conversation: "
                   f"over {MEMORY_MAX_UNSAVED_CHARS} were waiting to be saved")
 
@@ -2543,6 +2574,8 @@ def _mark_transcript_saved(end):
         _transcript_saved = _transcript_claimed = end - drop
         for entry in _transcript[:_transcript_saved]:
             entry[1] = entry[1][-MEMORY_CONTEXT_CHARS:]
+        if _journal is not None:
+            _journal.rewrite(_transcript[_transcript_saved:])   # only what is still unsaved stays on disk
 
 
 def _memory_save_due(now):
@@ -2950,6 +2983,10 @@ if __name__ == "__main__":
     # ── Save memories during uptime, not only at a clean stop ──
     # Where memory isn't installed (the desktop profiles) nothing could store them.
     if not missing_packages():
+        try:
+            _recover_unsaved_conversation()  # before the saver starts: it stores what a power cut left
+        except Exception as e:
+            print(f"[MEMORY] Could not read the unsaved-conversation journal: {e}")
         threading.Thread(target=_memory_saver_thread, name="memory-saver", daemon=True).start()
 
 
@@ -3002,6 +3039,8 @@ if __name__ == "__main__":
 
             # ── Summarise the rest with Gemini Flash & embed into ChromaDB ──
             _save_memories_on_stop(memory_deadline)
+            if _journal is not None:
+                _journal.flush(2.0)  # what was saved leaves the disk journal; what wasn't stays for the next start
 
             # ── Run voice biomarker analysis ──
             # The MVP launcher sets BAYMAX_VOICE_ANALYSIS=0: it delays every restart.
