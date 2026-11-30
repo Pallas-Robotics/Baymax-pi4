@@ -1,5 +1,9 @@
 # MVP (unreleased)
 
+- The memory save at a clean stop works again: with the MVP's 10 s stop budget it asked
+  Google for an 8 s deadline, and Google refuses anything under 10 s, so every stop-time
+  save failed (ember-001, 2026-11-29). The request now asks for at least 10 s; Ember still
+  waits only its own budget.
 - A power cut no longer loses the conversation since the last memory save (up to 20 turns,
   or everything while summaries were failing): each transcript fragment is also written to
   `unsaved_conversation.jsonl` within a second, and the next start recovers what was left

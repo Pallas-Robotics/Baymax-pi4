@@ -336,14 +336,21 @@ class GenerateSummaryTests(unittest.TestCase):
                 clients.append(http_options)
                 self.models = SimpleNamespace(generate_content=generate)
         ns = {"threading": threading, "API_KEY": "test-key", "SUMMARY_MODEL": "gemini-3.5-flash",
-              "genai": SimpleNamespace(Client=Client), "clients": clients}
+              "SUMMARY_MIN_DEADLINE_S": 10.0, "genai": SimpleNamespace(Client=Client), "clients": clients}
         load_function("_generate_summary", ns)
         return ns
 
     def test_reply_text_and_request_timeout(self):
         ns = self.namespace(lambda model, contents: SimpleNamespace(text=f"{model}: {contents}"))
-        self.assertEqual(ns["_generate_summary"]("prompt", 7.5), "gemini-3.5-flash: prompt")
-        self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 7500}])
+        self.assertEqual(ns["_generate_summary"]("prompt", 20), "gemini-3.5-flash: prompt")
+        self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 20000}])
+
+    def test_the_stop_paths_short_budget_still_asks_google_for_its_minimum_deadline(self):
+        # ember-001, 2026-11-29: the save at a stop asked for 8 s and Google refused it
+        # ("Minimum allowed deadline is 10s"), so a clean stop saved nothing.
+        ns = self.namespace(lambda model, contents: SimpleNamespace(text="ok"))
+        self.assertEqual(ns["_generate_summary"]("prompt", 7.5), "ok")
+        self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 10000}])
 
     def test_errors_reach_the_caller(self):
         def generate(model, contents):
