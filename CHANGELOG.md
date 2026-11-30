@@ -1,5 +1,10 @@
 # MVP (unreleased)
 
+- A power cut no longer loses the conversation since the last memory save (up to 20 turns,
+  or everything while summaries were failing): each transcript fragment is also written to
+  `unsaved_conversation.jsonl` within a second, and the next start recovers what was left
+  and saves it as memories (features/memory_palace/journal.py). `BAYMAX_MEMORY_JOURNAL=0`
+  turns it off.
 - Tool calls can no longer leave Ember silent: each has a time limit (Svanik's per-tool
   limits, JoeKojima/Baymax 66a3419) and a slow one ends when the person speaks over it, so
   "stop" or "never mind" during a weather, search or book lookup gets an answer at once.

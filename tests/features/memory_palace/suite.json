@@ -14,7 +14,8 @@
       "directory": "Baymax-main/tests",
       "patterns": [
         "test_memory_saving.py",
-        "test_semantic_embedder.py"
+        "test_semantic_embedder.py",
+        "test_memory_journal.py"
       ]
     }
   ]

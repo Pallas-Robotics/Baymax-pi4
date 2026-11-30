@@ -41,7 +41,7 @@ def runtime(*names, **overrides):
     ns = {
         "time": time, "threading": threading, "uuid": uuid, "os": os,
         "person_recognition": RECOGNITION_OFF,
-        "_transcript": [], "_transcript_saved": 0, "_transcript_claimed": 0,
+        "_transcript": [], "_transcript_saved": 0, "_journal": None, "_transcript_claimed": 0,
         "_transcript_unsaved_chars": 0, "_transcript_last_ts": 0.0,
         "_transcript_lock": threading.Lock(), "_transcript_user": [],
         "_VOICE_ANALYSIS_TRANSCRIPT": False,
@@ -477,7 +477,11 @@ class StopPathTests(unittest.TestCase):
         self.assertIn("_save_memories_on_stop(memory_deadline)", stop)
         self.assertNotIn("_summarise_and_embed(", main)
         # The saver runs only where memory is installed (not the desktop profiles).
-        self.assertIn("if not missing_packages():\n        threading.Thread(target=_memory_saver_thread", main)
+        # It first recovers what a power cut left unsaved (features/memory_palace/journal.py).
+        installed = main[main.index("if not missing_packages():"):]
+        self.assertLess(installed.index("_recover_unsaved_conversation()"),
+                        installed.index("threading.Thread(target=_memory_saver_thread"))
+        self.assertNotIn("\n    threading.Thread(target=_memory_saver_thread", main)   # still inside that if
 
 
 class TeardownTests(unittest.TestCase):
