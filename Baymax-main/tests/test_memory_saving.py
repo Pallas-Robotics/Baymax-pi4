@@ -782,7 +782,8 @@ class ReceiveLoopTests(unittest.TestCase):
               "monitor": SimpleNamespace(emit=Mock(), transcribe=Mock(), timing=Mock()),
               "_TurnTranscript": lambda *a: SimpleNamespace(add=Mock(), flush=Mock()),
               "_initiation_ts_lock": threading.Lock(), "_recent_user_words_lock": threading.Lock(),
-              "_recent_user_words": [], "MEMORY_WORD_WINDOW": 30, "_memory_embedder": None}
+              "_recent_user_words": [], "MEMORY_WORD_WINDOW": 30, "_memory_embedder": None,
+              "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False)}
         load_function("receive_audio", ns)
         with patch("builtins.print"), self.assertRaises(asyncio.CancelledError):
             asyncio.run(ns["receive_audio"](Session()))
@@ -845,6 +846,7 @@ class RecalledMemoryTests(unittest.TestCase):
             "_memories_given": set(), "_reply_owed_since": None, "_tool_calls_running": 0,
             "BETWEEN_TURNS_POLL_S": 0.01, "BETWEEN_TURNS_QUIET_S": 0.05, "REPLY_OWED_MAX_S": 15.0,
             "_go_away_at": None, "_turn_done_at": 0.0, "_startup_files_noted": True,  # no GoAway here (see test_v10_runtime)
+            "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False),
             "live_models": live_models, "MEMORY_NOTES_ENABLED": True,  # the opt-in these tests exercise
         }
 

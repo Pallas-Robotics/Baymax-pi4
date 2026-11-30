@@ -23,6 +23,7 @@
         "test_conversation_timing.py",
         "test_conversational_ability.py",
         "test_engage.py",
+        "test_latest_reply.py",
         "test_residual_echo.py",
         "test_runtime_monitor.py",
         "test_session.py",

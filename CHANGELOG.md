@@ -1,5 +1,151 @@
 # MVP (unreleased)
 
+- Asking again while Gemini is still thinking now gets an answer to the new
+  question. With interruptions off (`NO_INTERRUPTION`), Gemini finished the first
+  reply; it started playing mid-question, the muted mic dropped the rest, and the
+  second question was lost (14/14 live runs, Q2 asked 0.5-1.5 s after Q1). While
+  the mic is muted during Ember's voice (MVP default), Gemini now runs with
+  `START_OF_ACTIVITY_INTERRUPTS`: new speech cancels the reply it is preparing
+  and it answers the newer words (13/14, 1.1-2.1 s after the question ended, one
+  4.1 s; a single question takes 1.1-1.6 s either way). If Q1's answer had just
+  started, its first words are heard before it stops. The person still cannot talk
+  over Ember. `BAYMAX_INTERRUPT_WHILE_THINKING=0` restores the old behaviour.
+  Measured against Gemini Live with a robot simulation; on-robot check pending.
+
+- Answer only the latest question (`features/conversational_ability/latest_reply.py`).
+  With interruptions off, asking again while Gemini was slow to answer (or adding
+  something while Ember talked) got one reply per question, played back to back.
+  A reply is now stale when the person said two or more separate things since
+  Ember's previous reply, or anything new after it started; when the next reply
+  starts, the rest of the stale one is dropped. One reply to both questions plays
+  in full; replies after tool calls and to Ember's own messages are kept. A
+  `[LATEST REMARK]` prompt section asks Gemini to answer only the latest words.
+  `BAYMAX_LATEST_REPLY_ONLY=0` disables both. Offline and receive-loop tests pass;
+  live conversation check on the robot is pending.
+
+- Stop mic input overflows on the LattePanda (about 37k "[MIC STATUS] input
+  overflow" a day, mic callback thread at ~82% CPU). WebRTC AEC hit denormal floats
+  on an all-zero speaker reference after Ember spoke (~0.3 -> ~9 ms per 10 ms
+  frame); silent reference samples are now +/-1 LSB dither. The v10 mic stream asks
+  for a 0.2 s capture buffer (`BAYMAX_MIC_BUFFER_S`) instead of PortAudio's 43-64 ms.
+  Benchmarks: 22.9 -> 1.8 ms per block after speech; simulated late callbacks 47 ->
+  0 overflows per 10 s on hw:0,0. Live overflow/CPU re-check on the robot is pending.
+
+- Daily conversation reports for the family (`features/toolkits/family/reports.py`,
+  the Company-Website Reports tab). User decisions, 2026-11-11:
+  - Each evening at `report_time` (default 20:00, Ember's local time) Ember writes
+    a summary of the conversations since the last report with Gemini 3.5 Flash.
+    It covers topics, mood and cautious concern flags (health, mood, memory,
+    safety, and the family's "watch for" list), each flag with up to two short
+    quotes. A quote must appear in the transcript or it is dropped. At most four
+    flags.
+  - Once a conversation has been quiet for 3 minutes, a strict check catches the
+    few urgent things: self-harm, chest pain or breathing, a fall or injury, or a
+    scam in progress. The site emails those right away.
+  - Settings `reports` and `report_flags` (`device_settings.py`) let the family
+    turn off flags only, or everything, from the app. The person can't turn them
+    off at the robot. With reports off, nothing is journalled.
+  - Ember tells the person once, and the `[DAILY REPORTS]` instruction lets it
+    answer honestly.
+  - Raw lines stay in the robot-only journal `toolkit_reports.sqlite3` (14 days).
+    Only reports and alerts go out, through the app link, and they count as sent
+    only once the site acknowledges them. Reports missed while Ember was off are
+    caught up, up to 3 days back.
+  - "Write a report now" in the app (to try it out) asks, through the inbox, for a
+    preview of the conversations since the last report. Ember writes it within
+    seconds while online; the evening report is unchanged.
+
+- Eyes: per-robot mounting from `.env`. `BAYMAX_EYES_ROTATE180=1` is for matrices
+  mounted upside down and `BAYMAX_EYES_SWAP=1` for left and right swapped; both
+  are off by default. This was a hand edit on unit 001 (Nov 1), which needs both,
+  and is now committed so that unit can follow `mvp-v10`.
+
+- Microphone, camera and speaker volume from the Ember app (dashboard Settings tab,
+  Company-Website `device-settings`), carried by the app link's inbox and sync:
+  - `features/device_settings.py` holds them, saved in `device_settings.json`
+    (or under `BAYMAX_DATA_DIR`), so a camera or microphone switched off stays off
+    across restarts. Only the dashboard can change them.
+  - Microphone off: v10's capture callback drops each block first, so nothing
+    reaches Gemini, the recorder, voice analysis or the wake words. Ember still
+    passes on messages and reminders.
+  - Camera off: the camera thread releases the camera and stops the pose model
+    and the fall worker. There is no fall detection, no MJPEG stream and no video
+    to Gemini. Switched on again, it starts over. A boot with the camera off skips
+    the pose model and says so in the boot status.
+  - Volume: the whole speaker through PipeWire (`pactl`, else `wpctl`), 10-100 %,
+    put back at boot. The sync reports whether it worked.
+  - When the camera or microphone changes, Ember says who did it, and each new
+    session tells Gemini what is off.
+
+- Svanik's test harness (#28 live eval, #31 robot rig) adapted to v10 for mvp-v10:
+  - Both read the core that `run_pc.py` starts (`realtime_gemini_10.py` here, v8
+    elsewhere). The config reader now follows v10's prompt, which is built from
+    `features/persona.py` plus the `[MEMORY CONTEXT]` / `[WHEN TO SPEAK]` sections
+    that `device.toml` switches on. Before this change it failed with
+    `NameError: persona`, and every feature scenario was skipped.
+  - v10's address gate is part of what gets tested. Layer 1 runs the branch's own
+    `AddressGate` over each session, and Layer 2 reads its `[ADDRESS] ... dropped
+    reply` log line, so checks judge what the robot plays, and a dropped answer is
+    reported as dropped. Scenario lines now name Ember. New scenarios: `overheard`
+    and `follow-up` (Layer 1), `overheard-conversation` (robot). New expectation in
+    both layers: `silent`.
+  - Rig privacy for v10: each run gets its own `BAYMAX_DATA_DIR`
+    (`.ember-rig-data-*` in the checkout, deleted afterwards), covering recordings,
+    transcripts, ChromaDB memories, reminders, family messages and the cloud
+    queue. `BAYMAX_DEVICE_KEY` is blanked (no cloud uplink or Ember app link), and
+    dashboard posts go to a closed port (no fall-alert emails from synthetic runs).
+    Device keys and email settings are never copied from the robot's `.env`, and
+    the probe never prints a `*KEY*` setting.
+  - `prepare_checkout.sh` can reuse a LattePanda unit's venv (`EMBER_RIG_VENV`).
+  - Fixes to the rig from review:
+    - `prepare_checkout.sh` no longer stops with "UV: unbound variable" when a v10
+      checkout has no `bootstrap.py`. The v10 native packages install with uv, or
+      with pip if the robot has no uv, using `CC=gcc CXX=g++` as ember-update does.
+    - Calibration plays at the config's `gain_db`, so the edit-and-recalibrate loop
+      now converges. A config gain that differs from the calibrated one stops the
+      run as out of calibration.
+    - A log character split across two reads (Hindi) is no longer corrupted.
+    - When the suite time limit hits mid-scenario, that scenario is an error that
+      keeps its finished steps and failures, so a cut-off run can no longer PASS.
+    - A job cancel during setup or cleanup no longer escapes with a traceback.
+      After the first SIGINT/SIGTERM, cleanup and the report always finish.
+  - Offline: `test_live_eval.py` 22 tests, `test_robot_rig.py` 58 tests. Not yet run
+    live against Gemini or on a robot.
+
+- Robot test rig (Layer 2): `evals/robot/` runs a PR's real runtime
+  (`run_mvp.py`) on a dedicated test robot with its real microphone, echo
+  cancellation, speaker and camera. A second USB speaker about 2 m away plays
+  a synthetic "person" and noise (synthetic TV with near-miss wake words,
+  music, pink noise) at calibrated levels, and a tablet shows synthetic cards.
+  The rig checks the runtime's own `.runtime-status.json`, log lines and CPU
+  and memory against `evals/robot/scenarios.json`:
+  - first-audio latency, barge-in, echo of Ember's own voice;
+  - disengage, then 2 min of TV with zero false wakes, then engage at 1 m and at
+    3 m-equivalent;
+  - reminder re-engagement, look-closely with a card, stop over radio and
+    audiobooks;
+  - eyes, CPU ceiling, restart comes back engaged.
+
+  Scenarios skip where the branch lacks the feature (Layer 1's `requires`, plus
+  files and effective env). Markdown and JSON report.
+  `.github/workflows/robot-test.yml` runs it on a self-hosted runner on the
+  test robot when a collaborator labels a same-repository PR `robot-test`, or
+  submits any branch of this repository through "Run workflow" (optional
+  scenario list and PR to report on), and posts the report from a separate
+  step. Runs queue for the robot's single runner; each PR or person's branch
+  has its own concurrency group, so a new submission can't cancel someone
+  else's waiting run (a shared group would). Safety:
+  - it refuses without `/etc/ember/test-robot`;
+  - it reminds that the room must be empty;
+  - the key goes through a private key file;
+  - the runtime gets no tokens;
+  - the runtime's local audio recordings are deleted after every run;
+  - there are timeouts at every level, and the runtime is always stopped.
+
+  Composes with #22's installed release (reuses its `.venv` and device
+  settings) without changing systemd units. Offline tests in
+  `tests/test_robot_rig.py` (fakes for the speaker, display, runtime and
+  clock). Not yet run on hardware.
 - LED eyes blink calmly: a blink chance every 2.5-5 s (was 0.7-1.4 s) and eyes shut for
   0.12 s (was 0.015 s, which read as a flicker). Seen on ember-002.
 - LED eyes are one step dimmer: brightness 2 of 15 (was 3); sleep eyes stay at 1.
