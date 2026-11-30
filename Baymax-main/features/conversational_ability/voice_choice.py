@@ -212,12 +212,14 @@ class VoiceChoice:
         text = " ".join(str(text or "").split())
         if text:
             with self.lock:
-                self.turns.append(("Them" if speaker == "user" else "You", text[:RECAP_TURN_CHARS]))
+                self.turns.append(("Them" if speaker == "user" else "You", text[:RECAP_TURN_CHARS], time.monotonic()))
 
-    def _recap(self):
-        if not self.turns:
+    def _recap(self, window=None):
+        """The recent turns as lines; with `window`, only those from the last `window` seconds."""
+        now = time.monotonic()
+        lines = [f"{who}: {text}" for who, text, at in self.turns if window is None or now - at <= window]
+        if not lines:
             return None
-        lines = [f"{who}: {text}" for who, text in self.turns]
         while sum(len(l) for l in lines) > RECAP_CHARS and len(lines) > 1:
             lines.pop(0)
         return "\n".join(lines)
@@ -228,15 +230,21 @@ class VoiceChoice:
         result = copy.deepcopy(config)
         with self.lock:
             carry = self.carry
+            why = "Your voice was just changed, which started a new session."
+            resuming = bool((result.get("session_resumption") or {}).get("handle"))
+            if not carry and not resuming and fresh_recap_enabled():
+                # A session that starts fresh mid-run (Gemini 3's hourly reset, a resume Google
+                # refused, a change of model) would have forgotten the conversation.
+                carry = self._recap(FRESH_RECAP_WINDOW_S)
+                why = "Your connection was renewed, which started a new session."
         if enabled() and not any(d.get("name") == NAME for tool in result.get("tools", [])
                                  for d in tool.get("function_declarations", [])):
             result["system_instruction"] = result.get("system_instruction", "") + instruction()
             result.setdefault("tools", []).append({"function_declarations": [copy.deepcopy(DECLARATION)]})
         if carry:
             result["system_instruction"] += (
-                "\n[CONVERSATION SO FAR]\nYour voice was just changed, which started a new "
-                "session. This is how the conversation went until then; "
-                "carry on from it naturally:\n" + carry + "\n")
+                "\n[CONVERSATION SO FAR]\n" + why + " This is how the conversation went "
+                "until then; carry on from it naturally, and don't mention the new session:\n" + carry + "\n")
         return result
 
     def take_announcement(self):
@@ -252,6 +260,11 @@ class VoiceChoice:
 
 
 RECAP_TURNS = 16
+FRESH_RECAP_WINDOW_S = 30 * 60   # a fresh session mid-run gets the turns of the last half hour
+
+
+def fresh_recap_enabled():
+    return os.getenv("BAYMAX_FRESH_SESSION_RECAP", "1") != "0"
 RECAP_TURN_CHARS = 400
 RECAP_CHARS = 3000
 

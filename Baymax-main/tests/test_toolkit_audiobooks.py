@@ -317,6 +317,35 @@ class AudiobookTests(unittest.TestCase):
 
 
 class WakeWordTests(unittest.TestCase):
+    def test_model_download_is_unpacked_beside_the_target_and_renamed_into_place(self):
+        import io
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from features.toolkits import wakeword
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr(f"{wakeword.MODEL_NAME}/am/final.mdl", b"model")
+        opened = []
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def urlopen(url, timeout=None):
+            opened.append(url)
+            return Response(packed.getvalue())
+        with tempfile.TemporaryDirectory() as folder, patch.object(wakeword, "MODEL_DIR", Path(folder) / "models"), \
+                patch.object(wakeword.urllib.request, "urlopen", urlopen), patch("builtins.print"):
+            target = wakeword.ensure_model()            # what Ember's startup calls
+            self.assertEqual((target / "am" / "final.mdl").read_bytes(), b"model")
+            self.assertEqual(sorted(p.name for p in target.parent.iterdir()), [wakeword.MODEL_NAME])
+            self.assertEqual(wakeword.download_model(), target)
+            self.assertEqual(len(opened), 1)            # there already: no second download
+
     def test_phrase_rules(self):
         from features.toolkits.wakeword import heard
         def words(*pairs):

@@ -42,6 +42,113 @@ def turn(g, user, reply="ok"):
     return played
 
 
+class UnheardTests(unittest.TestCase):
+    """Gemini 3.8 reports room noise as words and answers it (ember-001, 2026-11-29/30):
+    a reply to words the robot's own speech detector didn't hear is not played."""
+
+    def gate(self, heard_speech, enabled=False):
+        asked = []
+
+        def unheard(since):
+            asked.append(since)
+            return not heard_speech[0]
+        g, clock, log = gate(enabled=enabled, unheard=unheard)
+        return g, clock, log, asked
+
+    def test_words_nobody_said_get_no_reply(self):
+        g, clock, log, asked = self.gate([False])
+        self.assertEqual(turn(g, ["¿Qué?"], "¡Hola! ¿En qué puedo ayudarte hoy?"), [])
+        self.assertIn("the microphone picked up no speech;", log.call_args[0][0])
+        self.assertIn("¿Qué?", log.call_args[0][0])
+        self.assertEqual(asked[0], 1000.0 - addressing.LISTEN_BACK_S)   # from before Gemini's words
+        g.unheard = lambda since: "its speech detector heard 0.03 s"      # the runtime's detail
+        self.assertEqual(turn(g, ["de"]), [])
+        self.assertIn("picked up no speech (its speech detector heard 0.03 s);", log.call_args[0][0])
+
+    def test_someone_speaking_is_answered_as_before(self):
+        g, _, log, _ = self.gate([True])
+        self.assertEqual(turn(g, ["what time is it?"]), ["ok"])
+        log.assert_not_called()
+
+    def test_a_held_reply_plays_once_the_detector_reports_the_speech(self):
+        heard = [False]
+        g, _, log, _ = self.gate(heard)
+        played = []
+        g.heard("stop")
+        g.reply(lambda: played.append("audio 1"), "Okay, ")
+        self.assertEqual(played, [])
+        heard[0] = True                     # the voice process is a moment behind the reply
+        g.reply(lambda: played.append("audio 2"), "I'll stop.")
+        g.end()
+        self.assertEqual(played, ["audio 1", "audio 2"])
+        log.assert_not_called()
+
+    def test_embers_own_messages_are_always_answered(self):
+        g, _, _, _ = self.gate([False])
+        g.prompted()                        # a reminder, a fall check-in, the startup greeting
+        played = []
+        g.reply(lambda: played.append("reminder"), "It's time for your walk.")
+        g.end()
+        self.assertEqual(played, ["reminder"])
+
+    def test_a_reply_with_no_words_reported_is_not_held(self):
+        g, _, _, asked = self.gate([False])
+        played = []
+        g.reply(lambda: played.append("spoke up"), "Hello there!")
+        g.end()
+        self.assertEqual(played, ["spoke up"])
+        self.assertEqual(asked, [])
+
+    def test_a_failing_check_never_stops_a_reply(self):
+        def unheard(since):
+            raise RuntimeError("voice process gone")
+        g, _, _ = gate(enabled=False, unheard=unheard)
+        self.assertEqual(turn(g, ["hello"]), ["ok"])
+
+    def test_the_next_real_turn_after_a_dropped_one_plays(self):
+        heard = [False]
+        g, clock, _, _ = self.gate(heard)
+        self.assertEqual(turn(g, ["de"]), [])
+        clock.now += 30
+        heard[0] = True
+        self.assertEqual(turn(g, ["Ember, what's the weather?"]), ["ok"])
+
+    def test_runtime_check_only_on_gemini_3_and_only_when_the_detector_can_tell(self):
+        heard = [0.0]
+        models = SimpleNamespace(answers_room_noise=lambda: True)
+        printed = []
+        asked = []
+
+        def speech_since(since, need_from):
+            asked.append((since, need_from))
+            return heard[0]
+        ns = {"os": os, "live_models": models, "UNHEARD_MIN_SPEECH_S": 0.06, "UNHEARD_NOTE_BELOW_S": 0.5,
+              "UNHEARD_LISTENED_S": 6.0, "LISTEN_BACK_S": 15, "_people": SimpleNamespace(speech_since=speech_since),
+              "print": lambda *a, **k: printed.append(a[0])}
+        load_function("_nobody_spoke_since", ns)
+        check = ns["_nobody_spoke_since"]
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(check(985.0), "its speech detector heard 0.00 s")   # listened, heard nothing
+            self.assertEqual(asked, [(985.0, 994.0)])    # must have listened for the 6 s before the words
+            heard[0] = 0.032
+            self.assertTrue(check(985.0))             # one stray frame is not someone speaking
+            self.assertEqual(printed, [])
+            heard[0] = 0.4
+            self.assertFalse(check(985.0))            # "stop": answered, and noted as a short one
+            self.assertIn("0.40 s of speech", printed[0])
+            heard[0] = 2.5
+            self.assertFalse(check(985.0))
+            self.assertEqual(len(printed), 1)
+            heard[0] = None
+            self.assertFalse(check(985.0))            # can't tell: the reply plays
+            heard[0] = 0.0
+            models.answers_room_noise = lambda: False
+            self.assertFalse(check(985.0))            # Gemini 2.5 doesn't answer room noise
+            models.answers_room_noise = lambda: True
+            os.environ["BAYMAX_UNHEARD_GATE"] = "0"
+            self.assertFalse(check(985.0))
+
+
 class AddressGateTests(unittest.TestCase):
     def test_runtime_default_allows_direct_requests_after_a_long_pause(self):
         # Evaluate the actual runtime binding without importing devices or providers.
@@ -51,7 +158,7 @@ class AddressGateTests(unittest.TestCase):
         clock, log = Clock(), Mock()
         for setting, only_addressed, expected_enabled in [(None, True, False), ('0', True, False),
                                                          ('1', True, True), ('1', False, False)]:
-            namespace = {'os': os, 'ONLY_WHEN_ADDRESSED': only_addressed,
+            namespace = {'os': os, 'ONLY_WHEN_ADDRESSED': only_addressed, '_nobody_spoke_since': lambda since: False,
                          'AddressGate': lambda **kw: AddressGate(clock=clock, log=log, **kw)}
             with self.subTest(setting=setting, only_addressed=only_addressed), patch.dict(os.environ, {}, clear=True):
                 if setting is not None:
@@ -346,7 +453,7 @@ def content(user=None, ember=None, audio=None, done=False, interrupted=False):
 class V10ReceiveLoopTests(unittest.TestCase):
     """The 2026-10-21 ember-002 transcript through v10's real receive_audio."""
 
-    def run_receive(self, responses):
+    def run_receive(self, responses, **gate_options):
         class Session:
             def receive(self):
                 async def stream():
@@ -367,7 +474,7 @@ class V10ReceiveLoopTests(unittest.TestCase):
             self.playback_states.append(namespace['_gemini_speaking'])
             self.playback_starts.append(new_turn)
             self.playback_timing.append(timing_id)
-        g, clock, log = gate()
+        g, clock, log = gate(**gate_options)
         namespace = {
             "asyncio": asyncio, "np": np, "_address_gate": g,
             "_latest_reply": LatestReply(enabled=False),  # Covered in test_latest_reply.py.
@@ -402,6 +509,20 @@ class V10ReceiveLoopTests(unittest.TestCase):
         self.assertEqual(played, [np.repeat(np.frombuffer(pcm, dtype=np.int16), 2).tobytes()])
         self.assertEqual(said, ["Yes, I can hear you."])
         self.assertIn("That's good to hear.", log.call_args.args[0])
+
+    def test_a_reply_to_words_nobody_said_is_neither_played_nor_remembered(self):
+        # ember-001, 2026-11-30 07:10, alone in a quiet room on Gemini 3.8.
+        pcm = np.array([1, 2], dtype=np.int16).tobytes()
+        someone_spoke = [False]
+        played, said, log = self.run_receive([
+            content(user="¿Qué?"), content(ember="¡Hola! ¿En qué puedo ayudarte hoy?", audio=pcm),
+            content(done=True), lambda clock: someone_spoke.__setitem__(0, True),
+            content(user="What time is it?"), content(ember="It's noon.", audio=pcm), content(done=True),
+        ], enabled=False, unheard=lambda since: not someone_spoke[0])
+        self.assertEqual(played, [np.repeat(np.frombuffer(pcm, dtype=np.int16), 2).tobytes()])
+        self.assertEqual(said, ["It's noon."])
+        self.assertIn("picked up no speech", log.call_args.args[0])
+        self.assertFalse(self.namespace["_gemini_speaking"] and not played)
 
     def test_interruption_drops_co_delivered_output_but_preserves_new_user_input(self):
         pcm = np.array([1, 2], dtype=np.int16).tobytes()

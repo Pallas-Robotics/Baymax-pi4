@@ -18,10 +18,11 @@ checks do not establish recognition or playback quality in the owner's room.
 Disengage withholds audio from Gemini while the existing cleaned mic frames feed
 the local recognizer. Wake pairs may span two final recognizer results within
 three seconds, retaining the confidence threshold and rejecting isolated names
-and stale pairs. A listener that fails or is still loading after five seconds
-re-engages Ember and reports that disengage is unavailable, rather than leaving
-the user unable to wake it. Prepare the cached Vosk model before a bench test;
-no additional capture stream is opened.
+and stale pairs. A listener that fails re-engages Ember and reports that
+disengage is unavailable; one still loading after five seconds re-engages it
+and asks the person to try again in a minute, rather than leaving the user
+unable to wake it. The Vosk model is fetched in the background when Ember
+starts; no additional capture stream is opened.
 
 The volume tool must execute before confirming a change or reporting its level.
 Joe Kojima's `d2cca1f` search compatibility setting is adapted so Google Search
@@ -377,6 +378,43 @@ or `BAYMAX_ADDRESS_GATE=0` in `.env` (keeps them). Tests:
 `tests/test_address_gate.py` (fake clock; the 2026-10-21 robot transcript through v10's
 real receive loop).
 
+### Words nobody said (Gemini 3, on by default)
+
+Gemini 3.8 reports faint room noise as words and answers it. ember-001, alone in a
+quiet room on 2026-11-29/30: 12 such turns in about 3 hours ("¿Qué?", "de", "134",
+"के"), each answered aloud, some in Spanish or Hindi, with low and with high start
+sensitivity. Gemini 2.5 had none in the same room. The robot's own speech detector
+(Silero VAD in the voice recognition process, `person_recognition/voice_process.py`)
+heard no speech before any of the 12.
+
+So on Gemini 3 (`live_models.answers_room_noise`) the same gate, enabled or not, holds
+a reply when Gemini reports words and that detector heard less than
+`UNHEARD_MIN_SPEECH_S` (0.06 s, two frames) of speech in the `LISTEN_BACK_S` (15 s)
+before them. The check is repeated for each part of the reply, so speech the detector
+reports a moment later releases it; otherwise the reply is dropped at the end of the
+turn and logged: `[ADDRESS] Gemini heard '¿Qué?' but the microphone picked up no
+speech (its speech detector heard 0.00 s); dropped reply: ...`. A reply that plays
+after less than 0.5 s of detected speech is noted too (`[ADDRESS] Short utterance:
+...`), so a limit that is too strict would show up in the log.
+
+The reply plays as before whenever the detector can't tell
+(`VoiceFeed.speech_since` returns None): voice recognition is off or its models are
+missing, the loudness fallback is in use instead of Silero, the detector is more than
+1.5 s behind the microphone, or it wasn't listening for the whole `UNHEARD_LISTENED_S`
+(6 s) before Gemini's words: Ember was talking then (its own voice is skipped, so a
+quick "yes" after its question is never held) or mic audio was lost. Ember's own messages (reminders, fall check-ins, the greeting) and their
+replies are never held by it.
+
+Limits: Gemini is not told the reply was dropped, the phantom words stay in the
+transcript sent to the memory summary, and a tool call made for such a turn still
+runs. Speech too faint for the detector but clear enough for Gemini would lose its
+reply; none seen so far. Inputs: the speech detector's per-batch results (seconds of
+speech, capture times), already computed for voice recognition. Nothing new is
+captured, stored or sent. Disable with `BAYMAX_UNHEARD_GATE=0`. Tests:
+`tests/test_address_gate.py` (`UnheardTests`, and through the receive loop),
+`tests/test_person_recognition_runtime.py` (`speech_since`),
+`tests/test_person_recognition_voice_live.py`.
+
 ## Answering only the latest question (`latest_reply.py`)
 
 The MVP runs Gemini with interruptions off (`NO_INTERRUPTION`), so each separate
@@ -544,7 +582,7 @@ runtime's `MODEL`). Google's deprecations page lists it for shutdown as early as
 2026-11-17 (the exact date is announced later), replaced by `gemini-3.8-live`.
 
 - **Order.** `BAYMAX_LIVE_MODELS` lists the Live models to use, comma-separated, in order;
-  by default `MODEL`, then `gemini-3.8-live`. A `models/` prefix is dropped; an entry that
+  by default `gemini-3.8-live`, then `MODEL` (2.5) as the fallback. A `models/` prefix is dropped; an entry that
   isn't a model name is skipped with a warning.
 - **Moving on.** `run()` connects with the first model, and at once with the next when this
   API key can't use it: Google refuses to set up a fresh connection (close 1007 or 1008: the
@@ -561,8 +599,8 @@ runtime's `MODEL`). Google's deprecations page lists it for shutdown as early as
   per-minute or concurrent-session limit says, and those pass in seconds: whatever its close
   code, `run()` backs off and retries the same model, as before the list. One such close on
   2.5 used to keep Ember on the untested 3.8 until it restarted. A key with no quota at all
-  for the first model therefore stays on it, so keep 2.5 first until the project has 3.8
-  quota.
+  for the first model therefore stays on it: on a key whose project has no 3.8 quota, put
+  2.5 first.
 - **No model works.** Once every model has failed like that in a row, `run()` waits as after
   any lost connection (0.3 s, doubling up to 4.8 s) and tries the next model again, so Ember
   comes back with whichever model returns. No fast spin.
@@ -590,11 +628,9 @@ runtime's `MODEL`). Google's deprecations page lists it for shutdown as early as
   gemini-3.8-live --only memory-note-then-speech` passes. One message can carry several parts: the receive loop
   plays and prints every part in order, and a model turn without parts no longer drops
   the rest of its message (its turn end).
-- **Today (2026-11-06):** Ember's keys get "1011 You exceeded your current quota" on
-  `gemini-3.8-live` (their projects have no 3.8 quota yet) while 2.5 works, so 3.8 has not
-  run with Ember. Keep 2.5 first. Once the key's project has 3.8 quota and
-  `python evals/live_eval.py --model gemini-3.8-live` passes, put it first:
-  `BAYMAX_LIVE_MODELS=gemini-3.8-live,gemini-2.5-flash-native-audio-preview-12-2025`.
+- **Today (2026-11-23):** the tested key's project has 3.8 Live quota and 3.8 is first by
+  default (A/B in CHANGELOG). Ember's earlier keys had none on 2026-11-06; a key like that
+  needs `BAYMAX_LIVE_MODELS=gemini-2.5-flash-native-audio-preview-12-2025,gemini-3.8-live`.
 - **Data flows:** none new. The same session data goes to Google whichever model is used.
 
 Tests: `tests/test_session.py` (the list; the real SDK's errors from a local websocket closed
@@ -821,7 +857,16 @@ there is no wake word: people talk to Ember without saying its name.
   so, so it can never be left unable to hear. That is always the case on a Mac
   installed from `requirements-pc.txt`, which skips Vosk (no macOS wheel), so
   disengage is not available there. While the model is still loading, the mic
-  stays withheld.
+  stays withheld; after 5 s (`WAKE_START_TIMEOUT_S`) Ember engages again and
+  says disengage isn't ready yet, try again in a minute.
+- **Model download:** the ~41 MB Vosk model is fetched in the background when
+  Ember starts (`Engagement.prepare`, from alphacephei.com, once per robot; it
+  lives in `models/`, which the deployment shares between releases). Before,
+  the first "Ember disengage" on a robot started the download, timed out and
+  told Gemini disengage "is not available on this robot"; Gemini said so, and
+  repeated it at the next try, which did disengage (ember-001, 2026-11-30). The
+  archive is unpacked beside the target and renamed into place, so a power cut
+  can't leave half a model.
 - **Disable:** `BAYMAX_ENGAGE_WORDS=0` (no prompt section, transcript matching ignored).
 - **Data flows:** none new. While disengaged, less audio goes to Gemini.
 - **PR #20 integration:** retains its reminder occurrences/follow-ups, audiobook

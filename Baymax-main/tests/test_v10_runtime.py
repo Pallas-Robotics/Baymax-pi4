@@ -224,12 +224,12 @@ class V10RuntimeTests(unittest.TestCase):
         listen = self.source()[self.source().index("async def listen_audio"):self.source().index("async def send_audio_realtime")]
         self.assertIn("blocksize=CHUNK_SIZE,", listen)
 
-    def test_the_live_model_list_starts_with_model(self):
-        # The preflight and evals/live_eval.py read MODEL from the source; it stays first by default.
+    def test_the_live_model_list_starts_with_gemini_3_8_then_model(self):
+        # The preflight and evals/live_eval.py read MODEL from the source; it is the fallback.
         source = self.source()
         self.assertIn(f'MODEL = "{OLD}"\n', source)
         self.assertIn("_live_models = live_models.ModelChoice(live_models.configured(MODEL))", source)
-        self.assertEqual(live_models.configured(OLD, {}), (OLD, NEW))
+        self.assertEqual(live_models.configured(OLD, {}), (NEW, OLD))
         run = source[source.index("async def run():"):source.index("def _boot_status")]
         self.assertIn("model=model, config=_live_models.adapt(_build_config())", run)
 
@@ -880,11 +880,39 @@ class ReconnectTests(unittest.TestCase):
         self.assertGreaterEqual(ns["_go_away_at"], before)
         self.assertGreaterEqual(ns["_turn_done_at"], ns["_go_away_at"])
 
+    def test_on_gemini_3_a_goaway_starts_a_fresh_session_instead_of_resuming(self):
+        """ember-001, 2026-11-29, gemini-3.8-live: GoAway at 57 min, resumed, then the session
+        ended at 60 min anyway and its handle was refused: the conversation started over."""
+        forgot = []
+        with patch.object(live_models, "in_use", "gemini-3.8-live"), \
+                patch("features.conversational_ability.session.forget", lambda: forgot.append(True)):
+            # No handle from this connection yet: on 2.5 Ember waits for one; here none would help.
+            self.assertTrue(self.handed_over(handle_at=None, connected_at=50.0))
+            self.assertTrue(self.handed_over(handle_at=10.0, connected_at=50.0))
+            self.assertIn("starting a new session before Gemini ends this one", self.printed[-1])
+            self.assertFalse(self.handed_over(quiet=False))                      # still only at a quiet moment
+            self.assertFalse(self.handed_over(reply_until=100.5, now=101.0))     # and not right after a reply
+        self.assertEqual(forgot, [True, True])
+        with patch.object(live_models, "in_use", "gemini-2.5-flash-native-audio-preview-12-2025"), \
+                patch("features.conversational_ability.session.forget", lambda: forgot.append(True)):
+            self.assertFalse(self.handed_over(handle_at=10.0, connected_at=50.0))  # 2.5: waits for its own handle
+            self.assertTrue(self.handed_over(handle_at=60.0, connected_at=50.0))
+        self.assertEqual(forgot, [True, True])                                    # 2.5 resumes
+
+    def test_the_model_left_for_quota_is_tried_again_at_a_quiet_moment(self):
+        retried = []
+        models = SimpleNamespace(retry_due=lambda: True, retry=lambda: retried.append(True))
+        self.assertFalse(self.handed_over(quiet=False, go_away_at=None, models=models))
+        self.assertEqual(retried, [])
+        self.assertTrue(self.handed_over(quiet=True, go_away_at=None, models=models))
+        self.assertEqual(retried, [True])
+
     def handed_over(self, quiet=True, handle_at=None, turn_done_at=0.0, go_away_at=100.0, now=101.0,
-                    connected_at=0.0, reply_until=0.0):
+                    connected_at=0.0, reply_until=0.0, models=None):
         """Whether the real between_turns() ends the connection within a few polls."""
         clock = SimpleNamespace(monotonic=lambda: now)
         ns = {"asyncio": asyncio, "time": clock, "_between_turns": lambda at: quiet, "_recalled": None,
+              "_live_models": models or SimpleNamespace(retry_due=lambda: False),
               "_go_away_at": go_away_at, "_turn_done_at": turn_done_at, "handle_received_at": lambda: handle_at,
               "_connected_at": connected_at, "BETWEEN_TURNS_POLL_S": 0.001, "GO_AWAY_HANDLE_WAIT_S": 3.0,
               "_user_turn": None, "_looked_up": None, "_memory_embedder": None, "live_models": live_models,
@@ -901,8 +929,11 @@ class ReconnectTests(unittest.TestCase):
                 return False
             except ns["_SessionHandover"]:
                 return True
-        with patch("builtins.print"):
-            return asyncio.run(watch())
+        with patch("builtins.print") as printed:
+            try:
+                return asyncio.run(watch())
+            finally:
+                self.printed = [str(c.args[0]) for c in printed.call_args_list if c.args]
 
     def test_after_a_goaway_the_connection_ends_only_at_a_quiet_moment(self):
         self.assertTrue(self.handed_over())                                # quiet, nothing to resume yet

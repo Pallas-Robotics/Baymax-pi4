@@ -622,6 +622,11 @@ class VoiceListener:
         self._vad_buf = np.zeros(0, np.float32)
         self._ember_last = -1e9
         self._learning = None            # remember_voice in progress (see start_learning)
+        # For "did anyone actually speak?" (voice_process.VoiceFeed.speech_since): capture
+        # time and seconds of each block with speech frames, and when a block was last
+        # skipped because Ember was talking. Drained by the owner; bounded if nobody does.
+        self.speech_heard = deque(maxlen=3000)
+        self.skipped_at = None
 
     # ── Called from the mic callback: must never block ───────────────────────
     def feed(self, chunk):
@@ -770,6 +775,7 @@ class VoiceListener:
                 self._finish(identify=False)
             self._clear_pre()
             self._vad_buf = np.zeros(0, np.float32)
+            self.skipped_at = now
             return
 
         # VAD on 512-sample frames at 16 kHz
@@ -784,6 +790,7 @@ class VoiceListener:
         chunk_has_speech = speech_frames > 0
 
         if chunk_has_speech:
+            self.speech_heard.append((now, speech_frames * frame_s))
             if self._utt_start is None:
                 self._utt_start = now
             self._utt_end = now + len(audio) / self.sample_rate

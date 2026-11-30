@@ -29,6 +29,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import sys
 import threading
 import urllib.request
@@ -58,7 +59,9 @@ def model_path():
 
 
 def download_model():
-    """Download and unpack the ~41 MB model once; returns its folder."""
+    """Download and unpack the ~41 MB model once; returns its folder. Unpacked beside
+    the target and renamed into place, so a power cut mid-download can't leave half a
+    model that every later start would take for a whole one."""
     target = model_path()
     if target.is_dir():
         return target
@@ -66,12 +69,24 @@ def download_model():
     print(f"[WAKE] Downloading {MODEL_NAME} (~41 MB)...", flush=True)
     with urllib.request.urlopen(MODEL_URL, timeout=60) as response:
         data = response.read()
+    unpacked = MODEL_DIR / f".{MODEL_NAME}.unpacking"
+    shutil.rmtree(unpacked, ignore_errors=True)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        archive.extractall(MODEL_DIR)
+        archive.extractall(unpacked)
+    os.replace(unpacked / MODEL_NAME, target)
+    shutil.rmtree(unpacked, ignore_errors=True)
     return target
 
 
 _model = {"lock": threading.Lock(), "model": None}
+
+
+def ensure_model():
+    """Have the model on disk before anyone needs it (the first use otherwise waits for
+    the download). Shares the load's lock, so a listener that starts meanwhile waits for
+    this download instead of starting its own. Returns its folder."""
+    with _model["lock"]:
+        return download_model()
 
 
 def _vosk_model():

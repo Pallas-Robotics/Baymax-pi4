@@ -37,6 +37,18 @@ name (or it answers one of Ember's own messages). The 20 s follow-up rule doesn'
 apply then. Otherwise this changes nothing: one person talking to Ember is never
 held by it.
 
+Words nobody said (`unheard`, from the runtime): Gemini 3.8 hears faint room noise
+as speech and answers it. ember-001, alone in a quiet room, 2026-11-29/30: 12 such
+turns in about 3 hours ("¿Qué?", "de", "134", "के"), each answered aloud, some in
+Spanish or Hindi, with either start sensitivity; Gemini 2.5 had none in the same room.
+The robot's own speech detector (Silero, in the voice recognition process) heard no
+speech before any of the 12. So when Gemini reports words and that detector heard
+none in the LISTEN_BACK_S before them, the reply is held and dropped like an
+overheard one, whether or not the gate is enabled. Ember's own messages and their
+replies are never held by this. Whenever the detector can't tell (voice recognition
+off, Ember was talking just before, the detector is behind), the reply plays as
+before. BAYMAX_UNHEARD_GATE=0 turns it off.
+
 conversation.only_when_addressed = false in device.toml (or
 BAYMAX_ADDRESS_GATE=0) plays every reply again. Nothing is sent anywhere and no
 device is opened: the gate only reads the existing transcription.
@@ -53,6 +65,9 @@ RESEND_WINDOW_S = 120  # Ember's own message is sent again only if a reply to it
 # Speech from a turn with no reply still counts for the next reply this long
 # after the person's last words, so the name is not forgotten.
 CARRY_S = 10
+# `unheard` is asked about the microphone from this long before Gemini's first words of
+# a turn: speech, then Gemini's transcription of it, are never this far apart.
+LISTEN_BACK_S = 15
 NAMES = r"(?:ember|embers|amber|ambers|emba|embar|emmer|emperor|ember's|amber's)"
 NAME = re.compile(rf"\b{NAMES}\b")
 WHOLE_NAME = re.compile(rf"{NAMES}")
@@ -100,9 +115,13 @@ def is_speech(text):
 
 
 class AddressGate:
-    def __init__(self, enabled=True, follow_up=None, clock=time.monotonic, log=print, side=None):
+    def __init__(self, enabled=True, follow_up=None, clock=time.monotonic, log=print, side=None,
+                 unheard=None):
         self.enabled = enabled
         self.side = side or (lambda: False)  # () -> people are talking to each other now
+        # (since) -> the robot's own microphone evidently picked up no speech since then
+        # (True, or a few words on what it did pick up, for the log)
+        self.unheard = unheard or (lambda since: False)
         self.follow_up = follow_up_seconds() if follow_up is None else follow_up
         self.clock = clock
         self.log = log
@@ -212,11 +231,24 @@ class AddressGate:
         except Exception:
             return False             # never let this check stop Ember from answering
 
+    def _nobody_spoke(self):
+        # Caller holds the lock. Gemini reported words the robot's own microphone had no
+        # speech for (see the module text). Asked again for each part of a held reply, so
+        # speech the detector reports a moment later still releases it.
+        if self._heard_at is None:
+            return False
+        try:
+            return self.unheard(self._heard_at - LISTEN_BACK_S)   # False, or what it did hear
+        except Exception:
+            return False             # never let this check stop Ember from answering
+
     def _addressed(self, prompt=True):
         # A prompt counts only when a reply starts: one sent mid-reply is
         # answered by the next reply, not the one being held.
         if prompt and self._prompt_waiting():
             return True
+        if self._nobody_spoke():
+            return False
         side = self._side()
         if not self.enabled and not side:
             return True
@@ -255,6 +287,8 @@ class AddressGate:
         with self._lock:
             dropped = self._decision is not True and bool(self._held)
             replied = self._decision is True or bool(self._held)
+            unheard = dropped and self._nobody_spoke()
+            said = " ".join("".join(self._heard).split())
             text = " ".join("".join(self._held_text).split())
             if self._answers_prompt and not interrupted:
                 self._prompted_at = None
@@ -276,7 +310,11 @@ class AddressGate:
                 self._expire_carried()
             self._turn_from, self._turn_at = len(self._heard), None
             self._decision, self._held, self._held_text = None, [], []
-        if dropped:
+        if dropped and unheard:
+            detail = f" ({unheard})" if isinstance(unheard, str) else ""
+            self.log(f"[ADDRESS] Gemini heard {said[:40]!r} but the microphone picked up no speech{detail}; "
+                     f"dropped reply: {text or '(audio only)'}", flush=True)
+        elif dropped:
             why = " (people talking to each other)" if self._side() else ""
             self.log(f"[ADDRESS] Not spoken to{why}; dropped reply: {text or '(audio only)'}", flush=True)
 

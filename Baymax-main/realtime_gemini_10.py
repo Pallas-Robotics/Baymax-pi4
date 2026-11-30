@@ -253,13 +253,14 @@ sd.default.device = [target_device_microphone, target_device_speaker]
 
 MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
 # Google shuts MODEL down as early as 2026-11-17 (replacement: gemini-3.8-live).
-# BAYMAX_LIVE_MODELS lists the Live models to use, in order (default: MODEL, then
-# gemini-3.8-live); run() moves on from one this API key can't use and adapts the
-# config to each (features/conversational_ability/live_models.py).
+# BAYMAX_LIVE_MODELS lists the Live models to use, in order (default: gemini-3.8-live,
+# then MODEL as the fallback); run() moves on from one this API key can't use and adapts
+# the config to each (features/conversational_ability/live_models.py).
 from features.conversational_ability import live_models
 _live_models = live_models.ModelChoice(live_models.configured(MODEL))
-# gemini-2.5-flash now returns 404 ("no longer available to new users").
-SUMMARY_MODEL = "gemini-3.5-flash"  # lighter model for memory summaries
+# gemini-2.5-flash now returns 404 ("no longer available to new users"); Google routes
+# gemini-3.5-flash to gemini-3.6-flash (GA), so name it directly.
+SUMMARY_MODEL = "gemini-3.6-flash"  # lighter model for memory summaries
 
 # ─── Memory retrieval config ─────────────────────────────────────────────────
 # memory.retrieval_enabled = false (device.toml) skips loading the memory
@@ -479,14 +480,41 @@ if ONLY_WHEN_ADDRESSED:
 
 # Optional strict transcript gate. Off by default: its name/20 s rule drops
 # direct questions after an ordinary pause. Gemini still judges conversational intent.
-from features.conversational_ability.addressing import AddressGate
+from features.conversational_ability.addressing import AddressGate, LISTEN_BACK_S
 # A newer reply replaces what is still queued of an older one (BAYMAX_LATEST_REPLY_ONLY=0 keeps both).
 from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
 from features.conversational_ability.session import connection_lost, handle_received_at, not_tried
-# People recognition also holds replies while people talk to each other (conversation.py).
+UNHEARD_MIN_SPEECH_S = 0.06   # two frames of the robot's own speech detector: someone spoke
+UNHEARD_NOTE_BELOW_S = 0.5    # a reply to less speech than this is noted in the log
+UNHEARD_LISTENED_S = 6.0      # the detector must have listened this long before Gemini's words
+
+
+def _nobody_spoke_since(since):
+    """AddressGate's `unheard`: Gemini 3 reports words, but the robot's own speech detector
+    heard none since `since` (time.monotonic()): then what it did hear, for the log. False
+    whenever that can't be told, and on Gemini 2.5, which doesn't answer room noise.
+    BAYMAX_UNHEARD_GATE=0 turns it off."""
+    if os.getenv("BAYMAX_UNHEARD_GATE", "1") == "0" or not live_models.answers_room_noise():
+        return False
+    # The detector must have listened for at least the UNHEARD_LISTENED_S before the words
+    # (it skips audio while Ember talks, so a quick answer to Ember is never judged).
+    heard = _people.speech_since(since, since + max(0.0, LISTEN_BACK_S - UNHEARD_LISTENED_S))
+    if heard is None:
+        return False
+    if heard < UNHEARD_MIN_SPEECH_S:
+        return f"its speech detector heard {heard:.2f} s"   # the log's detail
+    if heard < UNHEARD_NOTE_BELOW_S:
+        # Close to the limit: logged so a threshold that is too strict shows up in the field.
+        print(f"[ADDRESS] Short utterance: the microphone picked up {heard:.2f} s of speech; replying.", flush=True)
+    return False
+
+
+# People recognition also holds replies while people talk to each other (conversation.py),
+# and replies to words nobody said (Gemini 3 answering room noise, _nobody_spoke_since).
 _address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "0") == "1",
-                            side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation())
+                            side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation(),
+                            unheard=_nobody_spoke_since)
 
 _BASE_CONFIG = {
     "response_modalities": ["AUDIO"],
@@ -2050,6 +2078,8 @@ def _handover_due(now):
     GO_AWAY_HANDLE_WAIT_S after that turn or the GoAway."""
     if now - _reply_audible_until < HANDOVER_AFTER_REPLY_S and now - _go_away_at < HANDOVER_PATIENCE_S:
         return False
+    if not live_models.resumes_past_reset():
+        return True  # Gemini 3: no handle outlives the reset; between_turns starts a fresh session
     handle_at = handle_received_at()
     if handle_at is None:
         return True
@@ -2088,11 +2118,21 @@ async def between_turns(session):
                 print(f"[VOICE] Quiet moment: new session with the {change[1]} voice (was {change[0]}).",
                       flush=True)
                 raise _SessionHandover()
+        if _live_models.retry_due() and _between_turns(now):
+            _live_models.retry()  # the model whose quota was used up an hour ago: a fresh session
+            raise _SessionHandover()
         if (_recalled is None and _go_away_at is None and not lookup_due) or not _between_turns(now):
             continue
         if _go_away_at is not None and _handover_due(now):
-            print("[SESSION] Quiet moment: moving to a new connection before Gemini resets this one.",
-                  flush=True)
+            if live_models.resumes_past_reset():
+                print("[SESSION] Quiet moment: moving to a new connection before Gemini resets this one.",
+                      flush=True)
+            else:
+                # Gemini 3 ends the session itself an hour after it started, resumed or not.
+                from features.conversational_ability.session import forget
+                forget()
+                print("[SESSION] Quiet moment: starting a new session before Gemini ends this one; "
+                      "it gets the recent conversation in its instructions.", flush=True)
             raise _SessionHandover()
         if lookup_due:
             _recall_memories(_user_turn)  # what it finds is given at a later quiet poll
@@ -2532,16 +2572,31 @@ def _format_transcript(entries):
 
 
 SUMMARY_MIN_DEADLINE_S = 10.0   # Google refuses a request deadline shorter than this (400)
+# Asked when SUMMARY_MODEL can't answer. ember-001, 2026-11-30: every save in an hour
+# failed (7 of 7: "503 This model is currently experiencing high demand", 504, no reply in
+# 20 s). Asked directly with the same key, gemini-3.6-flash, 3.7-flash, 3.8-flash and
+# gemini-flash-latest all failed (503/504/429) while the flash-lite models answered every
+# time in 0.4-0.8 s. An alias, so it doesn't end with one model's retirement.
+SUMMARY_FALLBACK_MODEL = "gemini-flash-lite-latest"
+SUMMARY_FIRST_SHARE = 0.6       # of the time allowed, before the other model is asked
+SUMMARY_BUSY_S = 600.0          # after SUMMARY_MODEL couldn't answer, the fallback is asked first this long
+_summary_busy_until = 0.0
 
 
-def _generate_summary(prompt, timeout):
-    """SUMMARY_MODEL's reply text. Raises TimeoutError after `timeout` seconds: the
-    call runs on a daemon thread, so a stalled connection (DNS, Wi-Fi) can't hold
-    up a stop. The HTTP request's own deadline is the same, but never under
-    SUMMARY_MIN_DEADLINE_S: with the MVP's 10 s stop budget the save at a stop asked
-    for 8 s, and Google answered every one with "400 Manually set deadline 8s is too
-    short. Minimum allowed deadline is 10s", so nothing was saved at a clean stop
-    (ember-001, 2026-11-29). Ember still waits only `timeout`."""
+def _summary_model_busy(error):
+    """This model can't answer now (overloaded, rate-limited, retired, no reply in time):
+    worth asking the other one. Anything else (no network, a refused key) fails both."""
+    return isinstance(error, TimeoutError) or getattr(error, "code", None) in (404, 429, 500, 503, 504)
+
+
+def _summary_request(model, prompt, wait):
+    """`model`'s reply text. Raises TimeoutError after `wait` seconds: the call runs on a
+    daemon thread, so a stalled connection (DNS, Wi-Fi) can't hold up a stop. The HTTP
+    request's own deadline is the same, but never under SUMMARY_MIN_DEADLINE_S: with the
+    MVP's 10 s stop budget the save at a stop asked for 8 s, and Google answered every
+    one with "400 Manually set deadline 8s is too short. Minimum allowed deadline is
+    10s", so nothing was saved at a clean stop (ember-001, 2026-11-29). Ember still waits
+    only `wait`."""
     reply = {}
 
     def call():
@@ -2549,19 +2604,46 @@ def _generate_summary(prompt, timeout):
             client = genai.Client(
                 api_key=API_KEY,
                 http_options={"api_version": "v1alpha",
-                              "timeout": int(max(timeout, SUMMARY_MIN_DEADLINE_S) * 1000)},
+                              "timeout": int(max(wait, SUMMARY_MIN_DEADLINE_S) * 1000)},
             )
-            reply["text"] = client.models.generate_content(model=SUMMARY_MODEL, contents=prompt).text
+            reply["text"] = client.models.generate_content(model=model, contents=prompt).text
         except Exception as e:
             reply["error"] = e
     worker = threading.Thread(target=call, name="memory-summary", daemon=True)
     worker.start()
-    worker.join(timeout)
+    worker.join(wait)
     if worker.is_alive():
-        raise TimeoutError(f"no reply within {timeout:.0f} s")
+        raise TimeoutError(f"no reply within {wait:.0f} s")
     if "error" in reply:
         raise reply["error"]
     return reply.get("text")
+
+
+def _generate_summary(prompt, timeout):
+    """The summary text, from SUMMARY_MODEL or, when that can't answer
+    (_summary_model_busy), from SUMMARY_FALLBACK_MODEL, all within `timeout` seconds:
+    the first model asked gets SUMMARY_FIRST_SHARE of it. After SUMMARY_MODEL couldn't
+    answer, the fallback is asked first for SUMMARY_BUSY_S, so the short save at a stop
+    doesn't spend its time on a busy model. Same request, same key, same service."""
+    global _summary_busy_until
+    end = time.monotonic() + timeout
+    models = [SUMMARY_MODEL, SUMMARY_FALLBACK_MODEL]
+    if time.monotonic() < _summary_busy_until:
+        models.reverse()
+    models = list(dict.fromkeys(model for model in models if model))
+    for position, model in enumerate(models):
+        last = position == len(models) - 1
+        left = end - time.monotonic()
+        try:
+            return _summary_request(model, prompt, left if last else left * SUMMARY_FIRST_SHARE)
+        except Exception as e:
+            busy = _summary_model_busy(e)
+            if busy and model == SUMMARY_MODEL:
+                _summary_busy_until = time.monotonic() + SUMMARY_BUSY_S
+            if last or not busy or end - time.monotonic() < 1.0:
+                raise
+            print(f"[SUMMARY] {model} can't answer now ({' '.join(str(e).split())[:60]}); "
+                  f"asking {models[position + 1]}", flush=True)
 
 
 def _keep_transcript_unsaved():
@@ -2987,6 +3069,10 @@ if __name__ == "__main__":
         print("[MEMORY] Retrieval OFF (memory.retrieval_enabled = false in device.toml); session summaries are still saved.")
         monitor.memory_status = "Retrieval off (device.toml); summaries are still saved"
         _boot_status("memory", "Memory retrieval off (device.toml)")
+
+    # ── The wake-word model for "Ember engage": fetched now, in the background, if missing ──
+    from features.conversational_ability.engage import engagement as _engagement
+    _engagement.prepare()
 
     # ── Save memories during uptime, not only at a clean stop ──
     # Where memory isn't installed (the desktop profiles) nothing could store them.

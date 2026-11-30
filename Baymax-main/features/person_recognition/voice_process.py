@@ -21,6 +21,8 @@ RESTART_AFTER_S = 30.0    # a child that died is started again after this long
 CALL_TIMEOUT_S = 20.0     # learning a voice embeds several clips in one call
 ADOPT_FIRST = 3           # a first voice needs this many consistent clips before it is saved
 ADOPT_POOL = 8            # ...found among this person's last this-many clips
+SPEECH_KEPT = 240         # batches with speech kept for speech_since (a minute of talking)
+SPEECH_LAG_S = 1.5        # speech_since can't tell when the child is this far behind the mic
 
 
 class VoiceChild:
@@ -133,9 +135,17 @@ class VoiceChild:
             self._adopt(person_id, result_id)
         elif command != "poll":
             raise ValueError(f"unknown command {command!r}")
+        heard = []
+        while self.listener.speech_heard:
+            heard.append(self.listener.speech_heard.popleft())
         reply = {"results": self.results, "learned": self.learned, "adopted": self.adopted,
                  "turns": self.turns, "in_speech": self.listener._in_speech,
-                 "learning": self.listener.learning()}
+                 "learning": self.listener.learning(),
+                 # For VoiceFeed.speech_since: speech frames in this batch, when a block was
+                 # last skipped (Ember talking), and which detector judged them.
+                 "speech": [max(t for t, _ in heard), round(sum(s for _, s in heard), 3)] if heard else None,
+                 "skipped_at": self.listener.skipped_at,
+                 "vad": type(self.listener._vad).__name__}
         self.results, self.learned, self.adopted, self.turns = [], [], [], []
         return reply
 
@@ -153,9 +163,18 @@ class VoiceFeed:
         self.clock = clock
         self.queue = collections.deque(maxlen=MAX_QUEUED)   # append/popleft are thread-safe
         self.dropped = 0
+        self.dropped_seen = 0
         self.latest = None                  # (result dict, when)
         self.in_speech = False
         self.results = 0
+        # What speech_since() answers from: (capture time, seconds of speech frames) per
+        # batch, the capture times the child has listened from and up to, when it last
+        # skipped a block because Ember was talking, and its detector.
+        self.speech = collections.deque(maxlen=SPEECH_KEPT)
+        self.listening_from = None
+        self.listened_to = None
+        self.skipped_at = None
+        self.vad = None
         self.changed = threading.Condition()
         self.commands = collections.deque()
         self.stop = threading.Event()
@@ -187,6 +206,23 @@ class VoiceFeed:
         if latest is None or self.clock() - latest[1] > max_age:
             return None
         return latest[0]
+
+    def speech_since(self, since, need_from=None):
+        """Seconds of speech the detector heard in mic audio captured after `since` (this
+        clock), or None when that can't be told: no child, not the Silero detector, or it
+        is more than SPEECH_LAG_S behind the microphone; or it wasn't listening all the
+        time from `need_from` (default `since`) on, because it started or lost audio
+        after that, or skipped audio because Ember was talking. With a later `need_from`,
+        what it did listen to after `since` is counted."""
+        need_from = since if need_from is None else need_from
+        with self.changed:
+            if (self.remote is None or self.vad != "OnnxSileroVAD" or self.listening_from is None
+                    or self.listened_to is None or self.clock() - self.listened_to > SPEECH_LAG_S):
+                return None
+            start = max(since, self.listening_from, self.skipped_at if self.skipped_at is not None else since)
+            if start > since and start >= need_from:
+                return None
+            return sum(seconds for at, seconds in self.speech if at >= start)
 
     # ── Feeder thread ──────────────────────────────────────────────────────────
     def start(self):
@@ -223,6 +259,7 @@ class VoiceFeed:
                 print(f"[VOICE] Voice recognition process stopped ({error}); restarting later", flush=True)
                 self.remote.close()
                 self.remote, self.failed_at = None, self.clock()
+                self.listening_from = self.listened_to = None
             except Exception as error:     # one bad batch must not end recognition
                 print(f"[VOICE] Error: {type(error).__name__}: {error}", flush=True)
 
@@ -233,6 +270,7 @@ class VoiceFeed:
         replies = []
         while self.commands:
             replies.append(self.remote.call(self.commands.popleft()))
+        dropped, self.dropped_seen = self.dropped != self.dropped_seen, self.dropped
         if batch:
             replies.append(self.remote.call(("audio", batch)))
         for reply in replies:
@@ -241,6 +279,10 @@ class VoiceFeed:
                     self.latest = (result, self.clock())
                     self.results += 1
                 self.in_speech = reply["in_speech"]
+                if reply.get("speech"):
+                    self.speech.append(tuple(reply["speech"]))
+                self.skipped_at = reply.get("skipped_at", self.skipped_at)
+                self.vad = reply.get("vad", self.vad)
                 self.changed.notify_all()
             for result in reply["results"]:
                 self.on_result(result)
@@ -250,3 +292,8 @@ class VoiceFeed:
                 self.on_adopted(result)
             for turn in reply.get("turns", []):
                 self.on_turn(turn)
+        if batch:
+            with self.changed:
+                if self.listening_from is None or dropped:   # a gap: only audio from here on is known
+                    self.listening_from = batch[0][2]
+                self.listened_to = batch[-1][2]

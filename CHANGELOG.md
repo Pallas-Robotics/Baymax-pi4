@@ -1,5 +1,62 @@
 # MVP (unreleased)
 
+- "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
+  fetched in the background when Ember starts, not at the first disengage. On ember-001
+  (2026-11-30) the first disengage started the download, the listener missed its 5 s
+  limit, and Gemini was told disengage "is not available on this robot"; it said so, and
+  repeated it at the second try, which did disengage. A listener that is only late now
+  makes Ember say "not ready yet, try again in a minute". The download is unpacked beside
+  the target and renamed into place.
+- Gemini 3.8 as the default, made safe to run for days (found on ember-001 and against the
+  Live API, 2026-11-29):
+  - **Hourly reset:** a 3.8 session ends 60 minutes after it started even when resumed at
+    Google's GoAway, and the conversation started over. At the GoAway Ember now starts a
+    fresh session whose instructions carry the last half hour's turns; any session that
+    starts fresh mid-run gets them (`BAYMAX_FRESH_SESSION_RECAP=0` turns that off).
+  - **Quota:** four quota refusals in a row with no turn finished move Ember to the next
+    model instead of retrying for ever in silence; the first model is tried again at a quiet
+    moment an hour later.
+  - **First words:** on Gemini 3 speech is detected with high start sensitivity and 300 ms
+    of padding. With the 2.5 settings 3.8 heard "Ember, what time is it?" as "is it?" and
+    "Ember, stop." / "Ember, disengage." as nothing.
+  - **Answering room noise:** alone in a quiet room, 3.8 reported faint noise as words
+    ("¿Qué?", "de", "134") and answered aloud, some replies in Spanish or Hindi: 12 times
+    in about 3 hours on ember-001 (2026-11-29/30) with either start sensitivity; 2.5 never
+    did there. The robot's own speech detector (Silero, in the voice recognition process)
+    heard no speech before any of them. On Gemini 3 a reply to words that detector didn't
+    hear in the 15 s before them is now dropped (`[ADDRESS] Gemini heard ... but the
+    microphone picked up no speech`). Whenever the detector can't tell (voice recognition
+    off, Ember talked in the 6 s before, detector behind) the reply plays as before; Ember's own
+    messages are never affected. `BAYMAX_UNHEARD_GATE=0` turns it off. Tool calls made
+    for such a turn still run; only the spoken reply is dropped.
+  - **Memory saves while Google's flash models are busy:** every save in an hour failed
+    on ember-001 (2026-11-30: 503 "high demand", 504, no reply in 20 s); asked directly,
+    `gemini-3.6-flash`, 3.7, 3.8 and `gemini-flash-latest` all failed while the
+    flash-lite models answered in under a second. `SUMMARY_MODEL` now hands over to
+    `SUMMARY_FALLBACK_MODEL` (`gemini-flash-lite-latest`) when it is busy, rate-limited,
+    retired or silent for 60% of the time allowed, and the fallback is asked first for
+    the next 10 minutes. This replaces the one retry of the same model. Same request,
+    key and service.
+- Gemini 3.8 Live first (needs software-lead approval): `BAYMAX_LIVE_MODELS` now defaults
+  to `gemini-3.8-live` (GA since 2026-09-15), then the 2.5 native-audio preview as the
+  automatic fallback. Joe's `live_models` fallback, `adapt()` (no `thinking_config`,
+  undeclared functions `BLOCKING` on 3.x) and the Gemini 3 quiet-note rule are unchanged.
+  Rollback: `BAYMAX_LIVE_MODELS=gemini-2.5-flash-native-audio-preview-12-2025,gemini-3.8-live`,
+  which a key without 3.8 Live quota also needs (a quota close never switches models).
+  `search_web`'s fallback lookup no longer uses the conversation's model on Gemini 3: Gemini 3
+  Live with Google Search was refused at once on the tested key ("1011 You exceeded your
+  current quota") while 2.5's worked, so it uses the 2.5 model. Summaries
+  (`SUMMARY_MODEL`, family profile) name `gemini-3.6-flash` (Google already routes
+  `gemini-3.5-flash` there) and the session summary retries once on 503/429 within its
+  time limit. `evals/scenarios.json` gains `search-news` and `no-search-needed`. Live
+  `evals/live_eval.py` (2026-11-23, synthetic speech, stub tools, 5 runs each): greeting,
+  identity, weather, reminder and fall-alert 25/25 on both 2.5 and 3.8, median first audio
+  1.1-1.9 s on 3.8 against 1.4-2.5 s on 2.5; search-news 4/5 on 3.8 (once it asked which
+  topic) and 5/5 on 2.5; no-search-needed 5/5 on both with no search. Fallback checked live:
+  an unknown first model (close 1008) moved to 2.5 in 0.4 s and 2.5 then held greeting,
+  weather and reminder turns; a quota close kept 3.8. Robot-rig, on-robot voice and live
+  provider checks pending.
+
 - The memory save at a clean stop works again: with the MVP's 10 s stop budget it asked
   Google for an 8 s deadline, and Google refuses anything under 10 s, so every stop-time
   save failed (ember-001, 2026-11-29). The request now asks for at least 10 s; Ember still

@@ -139,8 +139,10 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("[CONVERSATION SO FAR]", config["system_instruction"])
         self.assertIn("Them: My granddaughter loves dinosaurs.\nYou: A six-year-old paleontologist!",
                       config["system_instruction"])
+        self.assertIn("Your voice was just changed", config["system_instruction"])
         self.v.settled()
-        self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config({"system_instruction": "base"})["system_instruction"])
+        resumed = {"system_instruction": "base", "session_resumption": {"handle": "its own"}}
+        self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config(resumed)["system_instruction"])
 
     def test_recap_keeps_the_latest_turns_within_its_size(self):
         for i in range(40):
@@ -152,11 +154,28 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("turn 39", carry)
         self.assertNotIn("turn 0 ", carry)
 
-    def test_no_recap_without_a_switch(self):
+    def test_a_resumed_session_gets_no_recap_and_there_is_no_switch(self):
         self.v.remember_turn("user", "hello")
-        config = self.v.extend_config({"system_instruction": "base"})
-        self.assertNotIn("[CONVERSATION SO FAR]", config["system_instruction"])
+        resumed = {"system_instruction": "base", "session_resumption": {"handle": "h"}}
+        self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config(resumed)["system_instruction"])
         self.assertIsNone(self.v.start_switch())
+
+    def test_a_session_that_starts_fresh_mid_run_gets_the_recent_conversation(self):
+        """Gemini 3.8 ends its sessions after an hour (ember-001, 2026-11-29: a fresh
+        conversation at 18:42, 19:42 and 20:42), as does a resume Google refuses."""
+        fresh = {"system_instruction": "base", "session_resumption": {}}
+        self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config(fresh)["system_instruction"])  # first start
+        self.v.remember_turn("user", "My knee hurts today.")
+        self.v.remember_turn("gemini", "Oh no. Did you sleep badly?")
+        text = self.v.extend_config(fresh)["system_instruction"]
+        self.assertIn("[CONVERSATION SO FAR]\nYour connection was renewed, which started a new session.", text)
+        self.assertIn("Them: My knee hurts today.\nYou: Oh no. Did you sleep badly?", text)
+        self.assertNotIn("voice was just changed", text)
+        with patch.dict(os.environ, {"BAYMAX_FRESH_SESSION_RECAP": "0"}):
+            self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config(fresh)["system_instruction"])
+        with patch.object(voice_choice.time, "monotonic", return_value=voice_choice.time.monotonic()
+                          + voice_choice.FRESH_RECAP_WINDOW_S + 60):       # an old conversation is not "so far"
+            self.assertNotIn("[CONVERSATION SO FAR]", self.v.extend_config(fresh)["system_instruction"])
 
     def test_tool_offered_once_and_can_be_switched_off(self):
         once = self.v.extend_config({"system_instruction": "base"})
@@ -231,6 +250,7 @@ class ToolkitAndRuntimeTests(unittest.TestCase):
               "MEMORY_NOTES_ENABLED": False, "live_models": Mock(), "_user_turn": None, "_looked_up": None,
               "_memory_embedder": None, "_recalled": None, "_go_away_at": None,
               "_between_turns": lambda now: quiet["now"], "_handover_due": lambda now: False,
+              "_live_models": Mock(retry_due=Mock(return_value=False)),
               "_SessionHandover": Handover, "_recall_memories": Mock()}
         between = load_function("between_turns", ns)
 

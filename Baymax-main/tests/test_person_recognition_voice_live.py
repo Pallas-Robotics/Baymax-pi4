@@ -109,6 +109,17 @@ def test_pre_roll_is_bounded():
     assert lis._pre_samples <= (voice_live.PRE_ROLL_S * RATE) + CHUNK
 
 
+def test_listener_notes_speech_frames_and_when_it_was_not_listening():
+    _, lis = run(stream((1, False), (0.5, True), (1, False)))
+    heard = list(lis.speech_heard)
+    assert heard and 0.9 <= heard[0][0] <= 1.1, heard[:2]          # capture time of the first speech
+    assert 0.4 <= sum(s for _, s in heard) <= 0.6, heard
+    assert lis.skipped_at is None
+    _, lis = run(stream((1, False), (1, True)), ember=lambda t: t >= 1.0)   # only Ember's own voice
+    assert not lis.speech_heard
+    assert lis.skipped_at >= 1.9
+
+
 def test_feed_never_blocks():
     lis = VoiceListener(FakeIdentifier(), RATE, vad=LoudVAD())
     for _ in range(voice_live.QUEUE_CHUNKS + 10):
