@@ -102,6 +102,15 @@ def takes_quiet_notes(model=None):
     return generation(model if model is not None else in_use or "") < 3
 
 
+def answers_room_noise(model=None):
+    """Whether `model` (default: the one in use) reports faint room noise as words and
+    answers it. Gemini 3.8 does: 12 such turns in about 3 hours on ember-001 alone in a
+    quiet room (2026-11-29/30), with low and with high start sensitivity; Gemini 2.5 none
+    there. The runtime then plays a reply only if the robot's own speech detector heard
+    someone (addressing.AddressGate `unheard`)."""
+    return generation(model if model is not None else in_use or "") >= 3
+
+
 def resumes_past_reset(model=None):
     """Whether a session of `model` (default: the one in use) lives on when Ember moves to a
     new connection at Google's GoAway and resumes. Yes on Gemini 2.5 (a GoAway about every

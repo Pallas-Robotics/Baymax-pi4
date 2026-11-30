@@ -320,6 +320,14 @@ class LiveModelTests(unittest.TestCase):
             self.assertEqual(detection["prefix_padding_ms"], live_models.GEMINI_3_PREFIX_PADDING_MS)
         self.assertEqual(base["realtime_input_config"]["automatic_activity_detection"]["prefix_padding_ms"], 0)
 
+    def test_gemini_3_answers_room_noise(self):
+        self.assertFalse(live_models.answers_room_noise(OLD))
+        self.assertTrue(live_models.answers_room_noise(NEW))
+        with patch.object(live_models, "in_use", None):
+            self.assertFalse(live_models.answers_room_noise())     # before run() connects, tests, v8
+        with patch.object(live_models, "in_use", NEW):
+            self.assertTrue(live_models.answers_room_noise())
+
     def test_gemini_3_sessions_do_not_outlive_googles_reset(self):
         self.assertTrue(live_models.resumes_past_reset(OLD))
         self.assertFalse(live_models.resumes_past_reset(NEW))

@@ -12,6 +12,24 @@
   - **First words:** on Gemini 3 speech is detected with high start sensitivity and 300 ms
     of padding. With the 2.5 settings 3.8 heard "Ember, what time is it?" as "is it?" and
     "Ember, stop." / "Ember, disengage." as nothing.
+  - **Answering room noise:** alone in a quiet room, 3.8 reported faint noise as words
+    ("¿Qué?", "de", "134") and answered aloud, some replies in Spanish or Hindi: 12 times
+    in about 3 hours on ember-001 (2026-11-29/30) with either start sensitivity; 2.5 never
+    did there. The robot's own speech detector (Silero, in the voice recognition process)
+    heard no speech before any of them. On Gemini 3 a reply to words that detector didn't
+    hear in the 15 s before them is now dropped (`[ADDRESS] Gemini heard ... but the
+    microphone picked up no speech`). Whenever the detector can't tell (voice recognition
+    off, Ember was talking, detector behind) the reply plays as before; Ember's own
+    messages are never affected. `BAYMAX_UNHEARD_GATE=0` turns it off. Tool calls made
+    for such a turn still run; only the spoken reply is dropped.
+  - **Memory saves while Google's flash models are busy:** every save in an hour failed
+    on ember-001 (2026-11-30: 503 "high demand", 504, no reply in 20 s); asked directly,
+    `gemini-3.6-flash`, 3.7, 3.8 and `gemini-flash-latest` all failed while the
+    flash-lite models answered in under a second. `SUMMARY_MODEL` now hands over to
+    `SUMMARY_FALLBACK_MODEL` (`gemini-flash-lite-latest`) when it is busy, rate-limited,
+    retired or silent for 60% of the time allowed, and the fallback is asked first for
+    the next 10 minutes. This replaces the one retry of the same model. Same request,
+    key and service.
 - Gemini 3.8 Live first (needs software-lead approval): `BAYMAX_LIVE_MODELS` now defaults
   to `gemini-3.8-live` (GA since 2026-09-15), then the 2.5 native-audio preview as the
   automatic fallback. Joe's `live_models` fallback, `adapt()` (no `thinking_config`,

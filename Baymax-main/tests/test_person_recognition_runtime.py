@@ -156,6 +156,52 @@ class VoiceFeedTests(unittest.TestCase):
         self.feed._step()                       # nothing queued: no call
         self.assertEqual(len(self.remote.calls), 1)
 
+    def heard(self, speech=None, skipped_at=None, vad="OnnxSileroVAD"):
+        """One 20 ms mic block through the child, which reports `speech` for it."""
+        self.remote.replies["audio"] = dict(reply(), speech=speech, skipped_at=skipped_at, vad=vad)
+        self.feed.feed(b"a", False)
+        self.feed._step()
+
+    def test_speech_since_counts_what_the_detector_heard(self):
+        self.assertIsNone(self.feed.speech_since(990.0))          # nothing listened to yet
+        self.heard()                                              # listening from 1000.0
+        self.clock.now = 1010.0
+        self.heard()
+        self.assertEqual(self.feed.speech_since(1000.0), 0)       # listened all along: silence
+        self.assertIsNone(self.feed.speech_since(999.0))          # wasn't listening that far back
+        self.clock.now = 1020.0
+        self.heard(speech=[1019.6, 0.35])
+        self.assertAlmostEqual(self.feed.speech_since(1005.0), 0.35)
+        self.clock.now = 1040.0
+        self.heard()
+        self.assertEqual(self.feed.speech_since(1025.0), 0)       # that speech was before
+
+    def test_speech_since_cannot_tell_while_ember_talked_or_the_child_is_behind(self):
+        self.heard()
+        self.clock.now = 1030.0
+        self.heard(skipped_at=1029.0)                             # Ember was talking: mic audio skipped
+        self.assertIsNone(self.feed.speech_since(1020.0))
+        self.clock.now = 1050.0
+        self.heard(skipped_at=1029.0)
+        self.assertEqual(self.feed.speech_since(1035.0), 0)       # ...but not since 1035
+        self.clock.now = 1050.0 + voice_process.SPEECH_LAG_S + 0.1
+        self.assertIsNone(self.feed.speech_since(1035.0))         # the child hasn't caught up
+        self.heard()
+        self.assertEqual(self.feed.speech_since(1035.0), 0)
+
+    def test_speech_since_cannot_tell_without_silero_after_lost_audio_or_a_dead_child(self):
+        self.heard(vad="EnergyVAD")                               # the loudness fallback isn't trusted
+        self.assertIsNone(self.feed.speech_since(1000.0))
+        self.heard()
+        self.assertEqual(self.feed.speech_since(1000.0), 0)
+        self.feed.dropped += 3                                    # mic blocks lost while the child was busy
+        self.clock.now = 1010.0
+        self.heard()
+        self.assertIsNone(self.feed.speech_since(1005.0))         # only audio from 1010 on is known
+        self.assertEqual(self.feed.speech_since(1010.0), 0)
+        self.feed.remote = None
+        self.assertIsNone(self.feed.speech_since(1010.0))
+
     def test_learning_command_and_its_result(self):
         self.remote.replies["learn"] = reply(learned=[{"status": "saved", "name": "Stella"}])
         self.feed.learn("Stella")

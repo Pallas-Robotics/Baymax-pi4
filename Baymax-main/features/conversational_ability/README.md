@@ -377,6 +377,41 @@ or `BAYMAX_ADDRESS_GATE=0` in `.env` (keeps them). Tests:
 `tests/test_address_gate.py` (fake clock; the 2026-10-21 robot transcript through v10's
 real receive loop).
 
+### Words nobody said (Gemini 3, on by default)
+
+Gemini 3.8 reports faint room noise as words and answers it. ember-001, alone in a
+quiet room on 2026-11-29/30: 12 such turns in about 3 hours ("¿Qué?", "de", "134",
+"के"), each answered aloud, some in Spanish or Hindi, with low and with high start
+sensitivity. Gemini 2.5 had none in the same room. The robot's own speech detector
+(Silero VAD in the voice recognition process, `person_recognition/voice_process.py`)
+heard no speech before any of the 12.
+
+So on Gemini 3 (`live_models.answers_room_noise`) the same gate, enabled or not, holds
+a reply when Gemini reports words and that detector heard less than
+`UNHEARD_MIN_SPEECH_S` (0.06 s, two frames) of speech in the `LISTEN_BACK_S` (15 s)
+before them. The check is repeated for each part of the reply, so speech the detector
+reports a moment later releases it; otherwise the reply is dropped at the end of the
+turn and logged: `[ADDRESS] Gemini heard '¿Qué?' but the microphone picked up no
+speech; dropped reply: ...`.
+
+The reply plays as before whenever the detector can't tell
+(`VoiceFeed.speech_since` returns None): voice recognition is off or its models are
+missing, the loudness fallback is in use instead of Silero, Ember was talking during
+those 15 s (its own voice is skipped, so a quick "yes" after its question is never
+held), mic audio was dropped, or the detector is more than 1.5 s behind the
+microphone. Ember's own messages (reminders, fall check-ins, the greeting) and their
+replies are never held by it.
+
+Limits: Gemini is not told the reply was dropped, the phantom words stay in the
+transcript sent to the memory summary, and a tool call made for such a turn still
+runs. Speech too faint for the detector but clear enough for Gemini would lose its
+reply; none seen so far. Inputs: the speech detector's per-batch results (seconds of
+speech, capture times), already computed for voice recognition. Nothing new is
+captured, stored or sent. Disable with `BAYMAX_UNHEARD_GATE=0`. Tests:
+`tests/test_address_gate.py` (`UnheardTests`, and through the receive loop),
+`tests/test_person_recognition_runtime.py` (`speech_since`),
+`tests/test_person_recognition_voice_live.py`.
+
 ## Answering only the latest question (`latest_reply.py`)
 
 The MVP runs Gemini with interruptions off (`NO_INTERRUPTION`), so each separate

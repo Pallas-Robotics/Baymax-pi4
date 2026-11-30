@@ -485,9 +485,24 @@ from features.conversational_ability.addressing import AddressGate
 from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
 from features.conversational_ability.session import connection_lost, handle_received_at, not_tried
-# People recognition also holds replies while people talk to each other (conversation.py).
+UNHEARD_MIN_SPEECH_S = 0.06   # two frames of the robot's own speech detector: someone spoke
+
+
+def _nobody_spoke_since(since):
+    """AddressGate's `unheard`: Gemini 3 reports words, but the robot's own speech detector
+    heard none since `since` (time.monotonic()). False whenever that can't be told, and on
+    Gemini 2.5, which doesn't answer room noise. BAYMAX_UNHEARD_GATE=0 turns it off."""
+    if os.getenv("BAYMAX_UNHEARD_GATE", "1") == "0" or not live_models.answers_room_noise():
+        return False
+    heard = _people.speech_since(since)
+    return heard is not None and heard < UNHEARD_MIN_SPEECH_S
+
+
+# People recognition also holds replies while people talk to each other (conversation.py),
+# and replies to words nobody said (Gemini 3 answering room noise, _nobody_spoke_since).
 _address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "0") == "1",
-                            side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation())
+                            side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation(),
+                            unheard=_nobody_spoke_since)
 
 _BASE_CONFIG = {
     "response_modalities": ["AUDIO"],
@@ -2545,16 +2560,31 @@ def _format_transcript(entries):
 
 
 SUMMARY_MIN_DEADLINE_S = 10.0   # Google refuses a request deadline shorter than this (400)
+# Asked when SUMMARY_MODEL can't answer. ember-001, 2026-11-30: every save in an hour
+# failed (7 of 7: "503 This model is currently experiencing high demand", 504, no reply in
+# 20 s). Asked directly with the same key, gemini-3.6-flash, 3.7-flash, 3.8-flash and
+# gemini-flash-latest all failed (503/504/429) while the flash-lite models answered every
+# time in 0.4-0.8 s. An alias, so it doesn't end with one model's retirement.
+SUMMARY_FALLBACK_MODEL = "gemini-flash-lite-latest"
+SUMMARY_FIRST_SHARE = 0.6       # of the time allowed, before the other model is asked
+SUMMARY_BUSY_S = 600.0          # after SUMMARY_MODEL couldn't answer, the fallback is asked first this long
+_summary_busy_until = 0.0
 
 
-def _generate_summary(prompt, timeout):
-    """SUMMARY_MODEL's reply text. Raises TimeoutError after `timeout` seconds: the
-    call runs on a daemon thread, so a stalled connection (DNS, Wi-Fi) can't hold
-    up a stop. The HTTP request's own deadline is the same, but never under
-    SUMMARY_MIN_DEADLINE_S: with the MVP's 10 s stop budget the save at a stop asked
-    for 8 s, and Google answered every one with "400 Manually set deadline 8s is too
-    short. Minimum allowed deadline is 10s", so nothing was saved at a clean stop
-    (ember-001, 2026-11-29). Ember still waits only `timeout`."""
+def _summary_model_busy(error):
+    """This model can't answer now (overloaded, rate-limited, retired, no reply in time):
+    worth asking the other one. Anything else (no network, a refused key) fails both."""
+    return isinstance(error, TimeoutError) or getattr(error, "code", None) in (404, 429, 500, 503, 504)
+
+
+def _summary_request(model, prompt, wait):
+    """`model`'s reply text. Raises TimeoutError after `wait` seconds: the call runs on a
+    daemon thread, so a stalled connection (DNS, Wi-Fi) can't hold up a stop. The HTTP
+    request's own deadline is the same, but never under SUMMARY_MIN_DEADLINE_S: with the
+    MVP's 10 s stop budget the save at a stop asked for 8 s, and Google answered every
+    one with "400 Manually set deadline 8s is too short. Minimum allowed deadline is
+    10s", so nothing was saved at a clean stop (ember-001, 2026-11-29). Ember still waits
+    only `wait`."""
     reply = {}
 
     def call():
@@ -2562,28 +2592,46 @@ def _generate_summary(prompt, timeout):
             client = genai.Client(
                 api_key=API_KEY,
                 http_options={"api_version": "v1alpha",
-                              "timeout": int(max(timeout, SUMMARY_MIN_DEADLINE_S) * 1000)},
+                              "timeout": int(max(wait, SUMMARY_MIN_DEADLINE_S) * 1000)},
             )
-            for attempt in (1, 2):
-                try:
-                    reply["text"] = client.models.generate_content(model=SUMMARY_MODEL, contents=prompt).text
-                    return
-                except Exception as e:
-                    # One retry when Google is busy (503) or rate-limits (429), still
-                    # within `timeout`: a lost summary loses that part of the conversation.
-                    if attempt == 2 or getattr(e, "code", None) not in (429, 503):
-                        raise
-                    time.sleep(1.0)
+            reply["text"] = client.models.generate_content(model=model, contents=prompt).text
         except Exception as e:
             reply["error"] = e
     worker = threading.Thread(target=call, name="memory-summary", daemon=True)
     worker.start()
-    worker.join(timeout)
+    worker.join(wait)
     if worker.is_alive():
-        raise TimeoutError(f"no reply within {timeout:.0f} s")
+        raise TimeoutError(f"no reply within {wait:.0f} s")
     if "error" in reply:
         raise reply["error"]
     return reply.get("text")
+
+
+def _generate_summary(prompt, timeout):
+    """The summary text, from SUMMARY_MODEL or, when that can't answer
+    (_summary_model_busy), from SUMMARY_FALLBACK_MODEL, all within `timeout` seconds:
+    the first model asked gets SUMMARY_FIRST_SHARE of it. After SUMMARY_MODEL couldn't
+    answer, the fallback is asked first for SUMMARY_BUSY_S, so the short save at a stop
+    doesn't spend its time on a busy model. Same request, same key, same service."""
+    global _summary_busy_until
+    end = time.monotonic() + timeout
+    models = [SUMMARY_MODEL, SUMMARY_FALLBACK_MODEL]
+    if time.monotonic() < _summary_busy_until:
+        models.reverse()
+    models = list(dict.fromkeys(model for model in models if model))
+    for position, model in enumerate(models):
+        last = position == len(models) - 1
+        left = end - time.monotonic()
+        try:
+            return _summary_request(model, prompt, left if last else left * SUMMARY_FIRST_SHARE)
+        except Exception as e:
+            busy = _summary_model_busy(e)
+            if busy and model == SUMMARY_MODEL:
+                _summary_busy_until = time.monotonic() + SUMMARY_BUSY_S
+            if last or not busy or end - time.monotonic() < 1.0:
+                raise
+            print(f"[SUMMARY] {model} can't answer now ({' '.join(str(e).split())[:60]}); "
+                  f"asking {models[position + 1]}", flush=True)
 
 
 def _keep_transcript_unsaved():

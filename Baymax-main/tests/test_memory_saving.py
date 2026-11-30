@@ -328,22 +328,31 @@ class SummariseAndEmbedTests(unittest.TestCase):
 
 
 class GenerateSummaryTests(unittest.TestCase):
-    def namespace(self, generate):
+    def namespace(self, generate, clock=None):
         clients = []
 
         class Client:
             def __init__(self, api_key, http_options):
                 clients.append(http_options)
                 self.models = SimpleNamespace(generate_content=generate)
-        ns = {"threading": threading, "API_KEY": "test-key", "SUMMARY_MODEL": "gemini-3.5-flash",
-              "SUMMARY_MIN_DEADLINE_S": 10.0, "genai": SimpleNamespace(Client=Client), "clients": clients}
-        load_function("_generate_summary", ns)
+        ns = {"threading": threading, "API_KEY": "test-key", "SUMMARY_MODEL": "gemini-3.6-flash",
+              "SUMMARY_FALLBACK_MODEL": "gemini-flash-lite-latest", "SUMMARY_FIRST_SHARE": 0.6,
+              "SUMMARY_BUSY_S": 600.0, "_summary_busy_until": 0.0,
+              "SUMMARY_MIN_DEADLINE_S": 10.0, "genai": SimpleNamespace(Client=Client), "clients": clients,
+              "time": SimpleNamespace(monotonic=clock or time.monotonic), "print": lambda *a, **k: None}
+        for name in ("_summary_model_busy", "_summary_request", "_generate_summary"):
+            load_function(name, ns)
         return ns
 
+    @staticmethod
+    def busy(code):
+        return type("Busy", (Exception,), {"code": code})("busy")
+
     def test_reply_text_and_request_timeout(self):
-        ns = self.namespace(lambda model, contents: SimpleNamespace(text=f"{model}: {contents}"))
-        self.assertEqual(ns["_generate_summary"]("prompt", 20), "gemini-3.5-flash: prompt")
-        self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 20000}])
+        ns = self.namespace(lambda model, contents: SimpleNamespace(text=f"{model}: {contents}"),
+                            clock=lambda: 100.0)
+        self.assertEqual(ns["_generate_summary"]("prompt", 20), "gemini-3.6-flash: prompt")
+        self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 12000}])  # 60% of 20 s
 
     def test_the_stop_paths_short_budget_still_asks_google_for_its_minimum_deadline(self):
         # ember-001, 2026-11-29: the save at a stop asked for 8 s and Google refused it
@@ -352,35 +361,71 @@ class GenerateSummaryTests(unittest.TestCase):
         self.assertEqual(ns["_generate_summary"]("prompt", 7.5), "ok")
         self.assertEqual(ns["clients"], [{"api_version": "v1alpha", "timeout": 10000}])
 
-    def test_one_retry_when_google_is_busy_or_rate_limits(self):
-        for code in (503, 429):
+    def test_a_busy_model_hands_over_to_the_fallback(self):
+        # ember-001, 2026-11-30: 503, 504 and 429 from every flash model for an hour while
+        # the flash-lite models answered. A retired model (404) is handed over the same way.
+        for code in (503, 504, 429, 404):
             calls = []
 
             def generate(model, contents):
                 calls.append(model)
-                if len(calls) == 1:
-                    raise type("Busy", (Exception,), {"code": code})("busy")
+                if model == "gemini-3.6-flash":
+                    raise self.busy(code)
                 return SimpleNamespace(text="summary")
             ns = self.namespace(generate)
-            ns["time"] = SimpleNamespace(sleep=lambda s: None)
             self.assertEqual(ns["_generate_summary"]("prompt", 5), "summary")
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls, ["gemini-3.6-flash", "gemini-flash-lite-latest"])
+
+    def test_no_reply_in_its_share_of_the_time_hands_over_too(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def generate(model, contents):
+            if model == "gemini-3.6-flash":
+                release.wait(30)
+            return SimpleNamespace(text="from the fallback")
+        ns = self.namespace(generate)
+        started = time.monotonic()
+        self.assertEqual(ns["_generate_summary"]("prompt", 3.0), "from the fallback")
+        self.assertLess(time.monotonic() - started, 2.8)   # the first model had 60% of 3 s
+
+    def test_after_a_busy_model_the_fallback_is_asked_first_for_a_while(self):
+        now = [1000.0]
+        calls = []
+
+        def generate(model, contents):
+            calls.append(model)
+            if model == "gemini-3.6-flash":
+                raise self.busy(503)
+            return SimpleNamespace(text="summary")
+        ns = self.namespace(generate, clock=lambda: now[0])
+        ns["_generate_summary"]("prompt", 20)
+        ns["_generate_summary"]("prompt", 8)         # e.g. the save at a stop: no time lost
+        self.assertEqual(calls, ["gemini-3.6-flash", "gemini-flash-lite-latest", "gemini-flash-lite-latest"])
+        now[0] += 601                                # ...and the usual model is tried again later
+        ns["_generate_summary"]("prompt", 20)
+        self.assertEqual(calls[3:], ["gemini-3.6-flash", "gemini-flash-lite-latest"])
+
+    def test_both_busy_fails_after_one_try_each(self):
+        calls = []
 
         def always_busy(model, contents):
             calls.append(model)
-            raise type("Busy", (Exception,), {"code": 503})("busy")
-        calls = []
+            raise self.busy(503)
         ns = self.namespace(always_busy)
-        ns["time"] = SimpleNamespace(sleep=lambda s: None)
         with self.assertRaises(Exception):
             ns["_generate_summary"]("prompt", 5)
-        self.assertEqual(len(calls), 2)  # Only one retry.
+        self.assertEqual(calls, ["gemini-3.6-flash", "gemini-flash-lite-latest"])
 
-    def test_errors_reach_the_caller(self):
+    def test_other_errors_reach_the_caller_without_a_second_request(self):
+        calls = []
+
         def generate(model, contents):
+            calls.append(model)
             raise ConnectionError("offline")
         with self.assertRaises(ConnectionError):
             self.namespace(generate)["_generate_summary"]("prompt", 5)
+        self.assertEqual(len(calls), 1)
 
     def test_a_stalled_call_is_abandoned_at_the_timeout(self):
         release = threading.Event()
@@ -388,7 +433,7 @@ class GenerateSummaryTests(unittest.TestCase):
         ns = self.namespace(lambda model, contents: release.wait(30))
         started = time.monotonic()
         with self.assertRaises(TimeoutError):
-            ns["_generate_summary"]("prompt", 0.2)
+            ns["_generate_summary"]("prompt", 0.3)
         self.assertLess(time.monotonic() - started, 2)
 
 

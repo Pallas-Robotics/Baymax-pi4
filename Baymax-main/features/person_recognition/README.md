@@ -138,6 +138,12 @@ Voice recognition stays off (logged once) until `.models/voice/` has both files.
   Ember speaks again or someone turns to it. `who_is_here` reports how many people have
   been talking and whether they are talking to each other. Logs: `[GROUP]` when this
   changes, `[ADDRESS] Not spoken to (people talking to each other)` for a dropped reply.
+- **Did anyone actually speak?** The voice process also reports, for each batch of mic
+  audio, how many seconds of it Silero judged as speech and when it last skipped audio
+  because Ember was talking (`VoiceFeed.speech_since`, `people.speech_since`). On
+  Gemini 3 the runtime uses this to drop replies to room noise that Gemini reported as
+  words (see "Words nobody said" in `conversational_ability/README.md`). Numbers only;
+  no audio is kept for it.
   `BAYMAX_GROUP_AWARE=0` turns it off; it is also off with
   `conversation.only_when_addressed = false`.
 
