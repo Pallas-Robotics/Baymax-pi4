@@ -1,5 +1,10 @@
 # MVP (unreleased)
 
+- Tool calls can no longer leave Ember silent: each has a time limit (Svanik's per-tool
+  limits, JoeKojima/Baymax 66a3419) and a slow one ends when the person speaks over it, so
+  "stop" or "never mind" during a weather, search or book lookup gets an answer at once.
+  Gemini 3.8 hears nothing while a call is pending, so the robot ends the call itself. A
+  book that started after "stop" is stopped. `BAYMAX_TOOL_VOICE_STOP=0` keeps only the limits.
 - Asking again while Gemini is still thinking now gets an answer to the new
   question. With interruptions off (`NO_INTERRUPTION`), Gemini finished the first
   reply; it started playing mid-question, the muted mic dropped the rest, and the

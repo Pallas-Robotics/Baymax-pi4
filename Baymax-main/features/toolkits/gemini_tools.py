@@ -8,7 +8,7 @@ import runtime_monitor as monitor
 from .location import Location
 from .weather import Weather
 from . import audiobooks, checkins, experimental, listen, look_closely, proactive  # noqa: F401  (camera/session hooks)
-from . import web_search
+from . import time_limits, web_search
 from .everyday import tools as everyday
 from .family import tools as family
 from features import persona
@@ -184,6 +184,17 @@ def execute(name, args):
         return {"error": "Tool temporarily unavailable"}
 
 
+def _stop_late_playback(name, args):
+    """time_limits.run's on_late for the book and radio tools: a play request that was
+    given up on (too slow, or the person said stop) must not start playing afterwards."""
+    if str(args.get("action", "")).startswith("play"):
+        def stop(result):
+            if isinstance(result, dict) and not result.get("error"):
+                execute(name, {"action": "stop"})
+        return stop
+    return None
+
+
 async def handle_tool_call(session, tool_call):
     from google.genai import types
     replies = []
@@ -202,12 +213,13 @@ async def handle_tool_call(session, tool_call):
                 result = await experimental.run_call(call)
             elif name in (audiobooks.DECLARATION["name"], listen.NAME):
                 audiobooks.attach(session, asyncio.get_running_loop())  # For pause/chapter/station notes.
-                result = await asyncio.to_thread(execute, call.name, call.args or {})
+                result = await time_limits.run(call.name, execute, call.name, call.args or {},
+                                               on_late=_stop_late_playback(call.name, call.args or {}))
             elif name == look_closely.DECLARATION["name"]:
                 enabled_now = enabled() and look_closely.enabled()
                 result = await look_closely.run(session) if enabled_now else {"error": "Toolkit is disabled"}
             else:
-                result = await asyncio.to_thread(execute, call.name, call.args or {})
+                result = await time_limits.run(call.name, execute, call.name, call.args or {})
         finally:
             monitor.activity(name, running=False)
         if quiet:

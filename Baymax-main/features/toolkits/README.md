@@ -365,3 +365,28 @@ provider limits, enablement and checks. They use the existing Discovery checkbox
 ## Everyday tasks
 
 [Timers, reminders and household lists](everyday/README.md) persist locally and use the existing Gemini session for spoken notifications.
+
+## Time limits and stopping a slow call by voice
+
+`time_limits.py` (Svanik's per-tool limits from JoeKojima/Baymax 66a3419, plus the voice
+bound). Every toolkit call, the experimental `public_*` ones included, now ends one of
+three ways:
+
+| Ends by | When | Gemini gets |
+|---|---|---|
+| Its result | Normally, within a second or two | The result |
+| Time | The tool's limit: 5 s local tools, 8 s location and weather, 12-15 s lookups, 15 s book and radio search | `timed_out`: say the service couldn't be reached, offer to try again |
+| Voice | The call has run 1.5 s and the person has spoken for 0.5 s | `interrupted`: answer what they just said ("stop", "never mind", a new question) |
+
+- Inputs: the tool call, and the mic level the runtime already tracks
+  (`_last_loud_mic_ts`: the cleaned signal above `INTERRUPT_RMS_THRESHOLD`; Ember's own
+  voice and a playing book are muted or withheld before it). No audio is recorded or
+  sent for this.
+- A call that was given up on keeps running in a daemon thread; its result is
+  dropped. A book or station that started playing after the person said stop is
+  stopped (`gemini_tools._stop_late_playback`).
+- Why the robot ends the call itself: Gemini 3.8 Live sends nothing, not even the
+  transcript, while a tool call is pending; Gemini 2.5 cancels the call but the receive
+  loop is waiting for the tool (probe against the Live API, 2026-11-29).
+- Off: `BAYMAX_TOOL_VOICE_STOP=0` (the time limits stay).
+- Tests: `tests/test_toolkit_time_limits.py`.

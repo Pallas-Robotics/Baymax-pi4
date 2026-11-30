@@ -682,6 +682,8 @@ _face_state_lock = threading.Lock()
 _last_robot_speech_ts = time.monotonic()  # last time the robot produced audio
 _last_user_speech_ts = 0.0                # last time the user was heard (transcription)
 _last_loud_mic_ts = 0.0                   # last mic frame above the speech RMS floor
+# A slow tool call ends when the person speaks over it (features/toolkits/time_limits.py).
+public_toolkit.time_limits.loud_at = lambda: _last_loud_mic_ts
 _mic_level = None                         # (rms, peak) of the latest mic block; monitor_queues prints it
 _mic_statuses = 0                         # PortAudio input statuses so far (e.g. input overflow)
 _mic_status = ""                          # the latest one; monitor_queues prints them
