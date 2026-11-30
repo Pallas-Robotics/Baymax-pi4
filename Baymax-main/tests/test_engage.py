@@ -141,7 +141,37 @@ class EngageTests(unittest.TestCase):
         now[0] += 5.1
         self.assertFalse(self.ember.gate(MIC))
         self.assertFalse(self.ember.disengaged)
-        self.assertEqual(self.told, [engage.UNAVAILABLE_NOTE])
+        # Late, not missing: "try again in a minute", never "not available on this robot",
+        # which Gemini then repeats at the next try that works (ember-001, 2026-11-30).
+        self.assertEqual(self.told, [engage.NOT_READY_NOTE])
+        self.assertNotIn("not available", engage.NOT_READY_NOTE)
+
+    def test_the_wake_model_is_fetched_once_at_startup_not_at_the_first_disengage(self):
+        fetched = []
+        ember = Engagement(listener_factory=lambda on_wake: FakeListener(on_wake), audio_ready=lambda: True,
+                           fetch_model=lambda: fetched.append(1))
+        ember.prepare()
+        ember.prepare()
+        ember.preparing.join(2)
+        self.assertEqual(fetched, [1])
+        self.assertIsNone(self.ember.fetch_model)     # an Engagement fetches nothing unless told how
+        self.ember.prepare()
+        self.assertIsNone(self.ember.preparing)
+        from test_public_core_integration import CORE
+        self.assertIn("_engagement.prepare()", CORE.read_text(encoding="utf-8"))   # the runtime asks for it
+        with patch.dict("os.environ", {"BAYMAX_ENGAGE_WORDS": "0"}):
+            off = Engagement(fetch_model=lambda: fetched.append(2))
+            off.prepare()
+        self.assertIsNone(off.preparing)
+
+        def offline():
+            raise OSError("no network")
+        failing = Engagement(fetch_model=offline)
+        with patch("builtins.print") as printed:
+            failing.prepare()
+            failing.preparing.join(2)
+        self.assertIn("Could not fetch the wake-word model yet", printed.call_args[0][0])
+        self.assertIs(engage.engagement.fetch_model, engage._fetch_model)   # the robot's own does fetch
 
     def test_wake_pair_can_span_two_final_results_but_not_an_old_utterance(self):
         previous = {"result": [{"word": "ember", "conf": .95, "start": 0, "end": .3}]}

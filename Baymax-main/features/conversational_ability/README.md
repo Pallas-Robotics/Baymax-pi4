@@ -18,10 +18,11 @@ checks do not establish recognition or playback quality in the owner's room.
 Disengage withholds audio from Gemini while the existing cleaned mic frames feed
 the local recognizer. Wake pairs may span two final recognizer results within
 three seconds, retaining the confidence threshold and rejecting isolated names
-and stale pairs. A listener that fails or is still loading after five seconds
-re-engages Ember and reports that disengage is unavailable, rather than leaving
-the user unable to wake it. Prepare the cached Vosk model before a bench test;
-no additional capture stream is opened.
+and stale pairs. A listener that fails re-engages Ember and reports that
+disengage is unavailable; one still loading after five seconds re-engages it
+and asks the person to try again in a minute, rather than leaving the user
+unable to wake it. The Vosk model is fetched in the background when Ember
+starts; no additional capture stream is opened.
 
 The volume tool must execute before confirming a change or reporting its level.
 Joe Kojima's `d2cca1f` search compatibility setting is adapted so Google Search
@@ -856,7 +857,16 @@ there is no wake word: people talk to Ember without saying its name.
   so, so it can never be left unable to hear. That is always the case on a Mac
   installed from `requirements-pc.txt`, which skips Vosk (no macOS wheel), so
   disengage is not available there. While the model is still loading, the mic
-  stays withheld.
+  stays withheld; after 5 s (`WAKE_START_TIMEOUT_S`) Ember engages again and
+  says disengage isn't ready yet, try again in a minute.
+- **Model download:** the ~41 MB Vosk model is fetched in the background when
+  Ember starts (`Engagement.prepare`, from alphacephei.com, once per robot; it
+  lives in `models/`, which the deployment shares between releases). Before,
+  the first "Ember disengage" on a robot started the download, timed out and
+  told Gemini disengage "is not available on this robot"; Gemini said so, and
+  repeated it at the next try, which did disengage (ember-001, 2026-11-30). The
+  archive is unpacked beside the target and renamed into place, so a power cut
+  can't leave half a model.
 - **Disable:** `BAYMAX_ENGAGE_WORDS=0` (no prompt section, transcript matching ignored).
 - **Data flows:** none new. While disengaged, less audio goes to Gemini.
 - **PR #20 integration:** retains its reminder occurrences/follow-ups, audiobook

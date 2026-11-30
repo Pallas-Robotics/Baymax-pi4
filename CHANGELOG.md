@@ -1,5 +1,12 @@
 # MVP (unreleased)
 
+- "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
+  fetched in the background when Ember starts, not at the first disengage. On ember-001
+  (2026-11-30) the first disengage started the download, the listener missed its 5 s
+  limit, and Gemini was told disengage "is not available on this robot"; it said so, and
+  repeated it at the second try, which did disengage. A listener that is only late now
+  makes Ember say "not ready yet, try again in a minute". The download is unpacked beside
+  the target and renamed into place.
 - Gemini 3.8 as the default, made safe to run for days (found on ember-001 and against the
   Live API, 2026-11-29):
   - **Hourly reset:** a 3.8 session ends 60 minutes after it started even when resumed at

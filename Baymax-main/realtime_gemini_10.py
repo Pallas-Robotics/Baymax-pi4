@@ -3070,6 +3070,10 @@ if __name__ == "__main__":
         monitor.memory_status = "Retrieval off (device.toml); summaries are still saved"
         _boot_status("memory", "Memory retrieval off (device.toml)")
 
+    # ── The wake-word model for "Ember engage": fetched now, in the background, if missing ──
+    from features.conversational_ability.engage import engagement as _engagement
+    _engagement.prepare()
+
     # ── Save memories during uptime, not only at a clean stop ──
     # Where memory isn't installed (the desktop profiles) nothing could store them.
     if not missing_packages():

@@ -9,6 +9,13 @@ mic audio goes only to the offline Vosk listener, which wakes on a confident
 A reminder or a possible-fall check-in re-engages Ember so the person can answer.
 Greetings stay quiet. The state lives in this process: reconnects keep it, a
 restart starts engaged. BAYMAX_ENGAGE_WORDS=0 turns the feature off.
+
+The listener's ~41 MB model is fetched in the background when Ember starts
+(`prepare`, called by the runtime), not at the first "Ember disengage". ember-001, 2026-11-30: the first
+disengage on that board started the download, the listener wasn't ready within
+WAKE_START_TIMEOUT_S, and Gemini was told disengage "is not available on this robot".
+It said so, and said so again at the next try, which did disengage. A listener that
+is only late now gets NOT_READY_NOTE ("try again in a minute") instead.
 """
 import asyncio
 import copy
@@ -35,6 +42,8 @@ ENGAGED_NOTE = ("[ENGAGED] The person said 'Ember engage', so you can hear them 
                 "Say a short hello such as \"I'm here.\" and listen.")
 UNAVAILABLE_NOTE = ("[ENGAGE AND DISENGAGE] Disengage is not available on this robot, so you are "
                     "still listening. Tell them briefly; they can turn you off at the power switch instead.")
+NOT_READY_NOTE = ("[ENGAGE AND DISENGAGE] Disengage isn't ready yet on this robot (it is still being set "
+                  "up), so you are still listening. Tell them briefly and ask them to try again in a minute.")
 # Gemini's transcript of "Ember disengage" ("Ember, disengage.", "amber dis-engage"). In a
 # Hindi conversation either word can come back in Devanagari ("एम्बर डिसएंगेज", "अंबर, डिस-एंगेज"),
 # and the name also in Urdu script (ایمبر). How Gemini writes "disengage" in Urdu script has
@@ -93,9 +102,15 @@ def audio_ready():
     return processing.enabled() and processor is not None and not processor.failed
 
 
+def _fetch_model():
+    from features.toolkits import wakeword
+    wakeword.ensure_model()
+
+
 class Engagement:
-    def __init__(self, listener_factory=_listener, audio_ready=audio_ready):
+    def __init__(self, listener_factory=_listener, audio_ready=audio_ready, fetch_model=None):
         self.listener_factory, self.audio_ready = listener_factory, audio_ready
+        self.fetch_model = fetch_model   # fetches the listener's model ahead of use (prepare)
         self.clock = time.monotonic
         self.listener_started_at = None
         self.lock = threading.Lock()
@@ -104,6 +119,7 @@ class Engagement:
         self.handled = None   # Transcript id that already disengaged (its later fragments repeat it).
         self.session = None
         self.loop = None
+        self.preparing = None  # the thread fetching the listener's model, once per run
 
     # ── Gemini receive loop: the user's transcript ────────────────────────────
     def observe(self, speaker, message):
@@ -166,7 +182,7 @@ class Engagement:
             return False
         if listener is not None and not listener.ready and self.listener_started_at is not None \
                 and self.clock() - self.listener_started_at >= WAKE_START_TIMEOUT_S:
-            self.engage("wake listener startup timed out", UNAVAILABLE_NOTE)
+            self.engage("wake listener startup timed out", NOT_READY_NOTE)
             return False
         if listener is not None:
             listener.feed(samples)  # Dropped until the model has loaded.
@@ -175,6 +191,21 @@ class Engagement:
     # ── Live session, for the [ENGAGED] note ──────────────────────────────────
     async def session_task(self, session, shutdown_event):
         self.session, self.loop = session, asyncio.get_running_loop()
+
+    def prepare(self):
+        """Fetch the listener's model in the background, once per run, so the first
+        "Ember disengage" doesn't wait for a 41 MB download (see the module text). The
+        runtime calls it at startup; nothing here does, so tests never download."""
+        if not enabled() or self.fetch_model is None or self.preparing is not None:
+            return
+
+        def work():
+            try:
+                self.fetch_model()
+            except Exception as error:   # offline: the first disengage tries again
+                print(f"[ENGAGE] Could not fetch the wake-word model yet ({error}).", flush=True)
+        self.preparing = threading.Thread(target=work, name="ember-engage-model", daemon=True)
+        self.preparing.start()
 
     def tell(self, text):
         session, loop = self.session, self.loop
@@ -191,7 +222,7 @@ class Engagement:
         loop.call_soon_threadsafe(lambda: asyncio.ensure_future(send()))
 
 
-engagement = Engagement()
+engagement = Engagement(fetch_model=_fetch_model)
 
 
 def register(gates=None, listeners=None, tasks=None):
