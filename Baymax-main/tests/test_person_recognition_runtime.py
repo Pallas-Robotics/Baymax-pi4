@@ -184,10 +184,17 @@ class VoiceFeedTests(unittest.TestCase):
         self.clock.now = 1050.0
         self.heard(skipped_at=1029.0)
         self.assertEqual(self.feed.speech_since(1035.0), 0)       # ...but not since 1035
+        # Asked only for the last stretch (the runtime: the 6 s before Gemini's words): what
+        # it listened to since Ember stopped is enough, and speech in it counts.
+        self.assertEqual(self.feed.speech_since(1020.0, need_from=1044.0), 0)
+        self.assertIsNone(self.feed.speech_since(1020.0, need_from=1028.0))
+        self.heard(speech=[1049.5, 0.3], skipped_at=1029.0)
+        self.assertAlmostEqual(self.feed.speech_since(1020.0, need_from=1044.0), 0.3)
+        self.assertEqual(self.feed.speech_since(1049.8), 0)
         self.clock.now = 1050.0 + voice_process.SPEECH_LAG_S + 0.1
         self.assertIsNone(self.feed.speech_since(1035.0))         # the child hasn't caught up
         self.heard()
-        self.assertEqual(self.feed.speech_since(1035.0), 0)
+        self.assertAlmostEqual(self.feed.speech_since(1035.0), 0.3)
 
     def test_speech_since_cannot_tell_without_silero_after_lost_audio_or_a_dead_child(self):
         self.heard(vad="EnergyVAD")                               # the loudness fallback isn't trusted

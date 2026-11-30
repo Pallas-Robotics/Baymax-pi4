@@ -480,13 +480,14 @@ if ONLY_WHEN_ADDRESSED:
 
 # Optional strict transcript gate. Off by default: its name/20 s rule drops
 # direct questions after an ordinary pause. Gemini still judges conversational intent.
-from features.conversational_ability.addressing import AddressGate
+from features.conversational_ability.addressing import AddressGate, LISTEN_BACK_S
 # A newer reply replaces what is still queued of an older one (BAYMAX_LATEST_REPLY_ONLY=0 keeps both).
 from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
 from features.conversational_ability.session import connection_lost, handle_received_at, not_tried
 UNHEARD_MIN_SPEECH_S = 0.06   # two frames of the robot's own speech detector: someone spoke
 UNHEARD_NOTE_BELOW_S = 0.5    # a reply to less speech than this is noted in the log
+UNHEARD_LISTENED_S = 6.0      # the detector must have listened this long before Gemini's words
 
 
 def _nobody_spoke_since(since):
@@ -496,11 +497,13 @@ def _nobody_spoke_since(since):
     BAYMAX_UNHEARD_GATE=0 turns it off."""
     if os.getenv("BAYMAX_UNHEARD_GATE", "1") == "0" or not live_models.answers_room_noise():
         return False
-    heard = _people.speech_since(since)
+    # The detector must have listened for at least the UNHEARD_LISTENED_S before the words
+    # (it skips audio while Ember talks, so a quick answer to Ember is never judged).
+    heard = _people.speech_since(since, since + max(0.0, LISTEN_BACK_S - UNHEARD_LISTENED_S))
     if heard is None:
         return False
     if heard < UNHEARD_MIN_SPEECH_S:
-        return f"{heard:.2f} s of speech in the {time.monotonic() - since:.0f} s before"   # the log's detail
+        return f"its speech detector heard {heard:.2f} s"   # the log's detail
     if heard < UNHEARD_NOTE_BELOW_S:
         # Close to the limit: logged so a threshold that is too strict shows up in the field.
         print(f"[ADDRESS] Short utterance: the microphone picked up {heard:.2f} s of speech; replying.", flush=True)

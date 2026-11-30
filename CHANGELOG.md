@@ -19,7 +19,7 @@
     heard no speech before any of them. On Gemini 3 a reply to words that detector didn't
     hear in the 15 s before them is now dropped (`[ADDRESS] Gemini heard ... but the
     microphone picked up no speech`). Whenever the detector can't tell (voice recognition
-    off, Ember was talking, detector behind) the reply plays as before; Ember's own
+    off, Ember talked in the 6 s before, detector behind) the reply plays as before; Ember's own
     messages are never affected. `BAYMAX_UNHEARD_GATE=0` turns it off. Tool calls made
     for such a turn still run; only the spoken reply is dropped.
   - **Memory saves while Google's flash models are busy:** every save in an hour failed

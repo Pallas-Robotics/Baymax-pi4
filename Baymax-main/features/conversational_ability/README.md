@@ -392,16 +392,16 @@ a reply when Gemini reports words and that detector heard less than
 before them. The check is repeated for each part of the reply, so speech the detector
 reports a moment later releases it; otherwise the reply is dropped at the end of the
 turn and logged: `[ADDRESS] Gemini heard '¿Qué?' but the microphone picked up no
-speech (0.00 s of speech in the 15 s before); dropped reply: ...`. A reply that plays
+speech (its speech detector heard 0.00 s); dropped reply: ...`. A reply that plays
 after less than 0.5 s of detected speech is noted too (`[ADDRESS] Short utterance:
 ...`), so a limit that is too strict would show up in the log.
 
 The reply plays as before whenever the detector can't tell
 (`VoiceFeed.speech_since` returns None): voice recognition is off or its models are
-missing, the loudness fallback is in use instead of Silero, Ember was talking during
-those 15 s (its own voice is skipped, so a quick "yes" after its question is never
-held), mic audio was dropped, or the detector is more than 1.5 s behind the
-microphone. Ember's own messages (reminders, fall check-ins, the greeting) and their
+missing, the loudness fallback is in use instead of Silero, the detector is more than
+1.5 s behind the microphone, or it wasn't listening for the whole `UNHEARD_LISTENED_S`
+(6 s) before Gemini's words: Ember was talking then (its own voice is skipped, so a
+quick "yes" after its question is never held) or mic audio was lost. Ember's own messages (reminders, fall check-ins, the greeting) and their
 replies are never held by it.
 
 Limits: Gemini is not told the reply was dropped, the phantom words stay in the

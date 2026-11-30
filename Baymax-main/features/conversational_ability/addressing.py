@@ -46,7 +46,7 @@ speech before any of the 12. So when Gemini reports words and that detector hear
 none in the LISTEN_BACK_S before them, the reply is held and dropped like an
 overheard one, whether or not the gate is enabled. Ember's own messages and their
 replies are never held by this. Whenever the detector can't tell (voice recognition
-off, Ember was talking in that time, the detector is behind), the reply plays as
+off, Ember was talking just before, the detector is behind), the reply plays as
 before. BAYMAX_UNHEARD_GATE=0 turns it off.
 
 conversation.only_when_addressed = false in device.toml (or

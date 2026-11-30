@@ -490,13 +490,14 @@ class People:
             return None
         return max(mine) >= turn["start"] - conversation.FACING_LEAD_S
 
-    def speech_since(self, since):
+    def speech_since(self, since, need_from=None):
         """Seconds of speech the robot's own detector heard since `since`
         (time.monotonic()), or None when it can't tell (voice recognition off or not
-        ready, Ember was talking, the detector is behind). AddressGate's `unheard` check
-        uses it; see voice_process.VoiceFeed.speech_since."""
+        ready, the detector is behind, or it wasn't listening all the time from
+        `need_from` on, e.g. while Ember was talking). AddressGate's `unheard` check uses
+        it; see voice_process.VoiceFeed.speech_since."""
         voice = self.voice
-        return None if voice is None else voice.speech_since(since)
+        return None if voice is None else voice.speech_since(since, need_from)
 
     def side_conversation(self):
         """People are talking to each other, not to Ember (AddressGate's `side` check)."""

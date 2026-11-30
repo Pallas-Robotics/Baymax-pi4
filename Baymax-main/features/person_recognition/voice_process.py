@@ -207,18 +207,22 @@ class VoiceFeed:
             return None
         return latest[0]
 
-    def speech_since(self, since):
+    def speech_since(self, since, need_from=None):
         """Seconds of speech the detector heard in mic audio captured after `since` (this
-        clock), or None when that can't be told: no child, not the Silero detector, it
-        started or dropped audio after `since`, it skipped audio in that time because
-        Ember was talking, or it is more than SPEECH_LAG_S behind the microphone."""
+        clock), or None when that can't be told: no child, not the Silero detector, or it
+        is more than SPEECH_LAG_S behind the microphone; or it wasn't listening all the
+        time from `need_from` (default `since`) on, because it started or lost audio
+        after that, or skipped audio because Ember was talking. With a later `need_from`,
+        what it did listen to after `since` is counted."""
+        need_from = since if need_from is None else need_from
         with self.changed:
             if (self.remote is None or self.vad != "OnnxSileroVAD" or self.listening_from is None
-                    or self.listening_from > since
-                    or (self.skipped_at is not None and self.skipped_at >= since)
                     or self.listened_to is None or self.clock() - self.listened_to > SPEECH_LAG_S):
                 return None
-            return sum(seconds for at, seconds in self.speech if at >= since)
+            start = max(since, self.listening_from, self.skipped_at if self.skipped_at is not None else since)
+            if start > since and start >= need_from:
+                return None
+            return sum(seconds for at, seconds in self.speech if at >= start)
 
     # ── Feeder thread ──────────────────────────────────────────────────────────
     def start(self):
