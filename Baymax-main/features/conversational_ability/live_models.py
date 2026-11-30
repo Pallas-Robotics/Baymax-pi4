@@ -21,11 +21,20 @@ handle belongs to the model that issued it. When every model has failed like tha
 row, run() waits as after any lost connection (0.3 s, doubling up to 4.8 s; no fast
 spin) and tries the next one again, so Ember comes back with whichever model returns.
 Any other error (a dropped network, Google's routine resets, "1011 internal error")
-never changes the model. Nor does a quota close ("You exceeded your current quota"),
-whatever its code: a per-minute or concurrent-session limit says the same and clears in
-seconds, so run() backs off and retries the same model. A key with no quota at all for
-the first model therefore stays on it: on a key whose project has no 3.8 Live quota, set
-BAYMAX_LIVE_MODELS with 2.5 first.
+never changes the model. A quota close ("You exceeded your current quota", whatever its
+code) doesn't at first: a per-minute or concurrent-session limit says the same and clears
+in seconds, so run() backs off and retries the same model. But QUOTA_STRIKES of them in a
+row, with no turn finished in between, mean the key's quota for that model is used up
+(2026-11-29: a key lost gemini-3.8-live this way after an afternoon of sessions, and
+every connect was refused for hours): Ember then moves to the next model instead of
+staying silent, and tries the first one again at a quiet moment QUOTA_RETRY_S later.
+
+Gemini 3.8's sessions also end 60 minutes after they started, even when Ember moved to
+a new connection at Google's GoAway and resumed (ember-001, 2026-11-29: GoAway at 57
+min, resumed, then "1008 Requested entity was not found" at 60 min 06 s and the handle
+refused, three hours in a row). So at a GoAway on Gemini 3 Ember starts a fresh session
+instead (`resumes_past_reset`), which gets the recent turns in its instructions
+(voice_choice.extend_config), as any session does that can't resume mid-run.
 
 `adapt` gives a model Ember's config with the settings that model needs, for run() and
 evals/live_eval.py --model alike. Gemini 3 Live models think by themselves (Google: omit
@@ -56,6 +65,8 @@ _GONE = ("is not found for api version", "not supported for bidigeneratecontent"
 # Never a reason to move on, whatever the code: a per-minute or concurrent-session limit says
 # it too, and passes in seconds.
 _QUOTA = "exceeded your current quota"
+QUOTA_STRIKES = 4        # refused for quota this often in a row (about 5 s of retries): used up
+QUOTA_RETRY_S = 3600.0   # then try that model again this much later, at a quiet moment
 # The model of run()'s latest connection (ModelChoice.adapt), for code that has no ModelChoice
 # of its own, such as the family toolkit. None until run() connects (v8, the eval, tests).
 in_use = None
@@ -91,9 +102,34 @@ def takes_quiet_notes(model=None):
     return generation(model if model is not None else in_use or "") < 3
 
 
+def resumes_past_reset(model=None):
+    """Whether a session of `model` (default: the one in use) lives on when Ember moves to a
+    new connection at Google's GoAway and resumes. Yes on Gemini 2.5 (a GoAway about every
+    10 minutes, resumed for hours). Not on Gemini 3: its sessions end 60 minutes after they
+    started whatever was resumed (see the module text), so a fresh session is the way on."""
+    return generation(model if model is not None else in_use or "") < 3
+
+
+def out_of_quota(error):
+    """Whether `error`, or one in its group, is Google refusing for quota."""
+    if isinstance(error, BaseExceptionGroup):
+        return any(out_of_quota(e) for e in error.exceptions)
+    close = _close(error)
+    return close is not None and _QUOTA in close[1].lower()
+
+
+GEMINI_3_PREFIX_PADDING_MS = 300
+
+
 def adapt(config, model):
     """Ember's config for `model`: unchanged for Gemini 2.5; for Gemini 3 and later,
-    without thinking_config and with every function declared without a behavior BLOCKING."""
+    without thinking_config, with every function declared without a behavior BLOCKING, and
+    with speech detected sooner: high start sensitivity and GEMINI_3_PREFIX_PADDING_MS of
+    audio kept from before it. With Ember's 2.5 settings (low, 0 ms) gemini-3.8-live lost
+    the start of what people said (2026-11-29, synthetic speech over room noise, 3-4 runs
+    each): "Ember, what time is it?" arrived as "is it?", "Ember, stop." and "Ember,
+    disengage." as nothing or "ch"; with these it heard "Amber, disengage." 3 of 4 times.
+    BAYMAX_SPEECH_START_SENSITIVITY, when set, still decides the sensitivity."""
     if generation(model) < 3:
         return config
     result = copy.deepcopy(config)
@@ -101,6 +137,15 @@ def adapt(config, model):
     for tool in result.get("tools", []):
         for declaration in tool.get("function_declarations", []):
             declaration.setdefault("behavior", "BLOCKING")
+    detection = (result.get("realtime_input_config") or {}).get("automatic_activity_detection")
+    if isinstance(detection, dict) and not detection.get("disabled"):
+        if not os.getenv("BAYMAX_SPEECH_START_SENSITIVITY", "").strip():
+            high = "START_SENSITIVITY_HIGH"
+            current = detection.get("start_of_speech_sensitivity")
+            # Same form as the config has it: the SDK's enum (the runtime's base) or its name.
+            detection["start_of_speech_sensitivity"] = high if isinstance(current, str) or current is None \
+                else type(current)(high)
+        detection["prefix_padding_ms"] = max(int(detection.get("prefix_padding_ms") or 0), GEMINI_3_PREFIX_PADDING_MS)
     return result
 
 
@@ -133,12 +178,16 @@ class ModelChoice:
     """run()'s Live model: the first configured one, then the next whenever this API key
     can't use the current one, kept until Ember restarts."""
 
-    def __init__(self, models):
+    def __init__(self, models, clock=None):
+        import time
         self.models = tuple(models)
         self.index = 0
         self.failed = 0     # models found unavailable in a row since one last finished a turn
         self._told = set()  # what has been logged since then, once each
         self._resuming = False  # the connection being set up offers a resume handle
+        self.clock = clock or time.monotonic
+        self.quota_strikes = 0      # quota refusals in a row on the current model
+        self.left_for_quota = None  # (index of the model left for quota, when)
 
     @property
     def current(self):
@@ -160,11 +209,19 @@ class ModelChoice:
         row: the next one is tried after the usual pause."""
         if served:
             self.failed = 0
+            self.quota_strikes = 0
             self._told.clear()
             return False
         why = unavailable(error, set_up or self._resuming)  # a refused resume is the handle's
-        if why is None:
+        if why is None and out_of_quota(error):
+            self.quota_strikes += 1
+            if self.quota_strikes < QUOTA_STRIKES or len(self.models) < 2:
+                return False  # a passing limit, or nothing to move to: back off and retry
+            why = "its quota for this API key is used up"
+            self.left_for_quota = (self.index, self.clock())
+        elif why is None:
             return False
+        self.quota_strikes = 0
         old = self.current
         self.failed += 1
         self.index = (self.index + 1) % len(self.models)
@@ -178,6 +235,21 @@ class ModelChoice:
         self._tell(None, f"No Gemini Live model can be used with this API key now ({old}: {why}); "
                          f"trying {self.current} again after the usual pause.")
         return False
+
+    def retry_due(self):
+        """Whether to try again the model Ember left because its quota was used up."""
+        return self.left_for_quota is not None and self.clock() - self.left_for_quota[1] >= QUOTA_RETRY_S
+
+    def retry(self):
+        """Go back to that model for the next connection (a fresh session: forget the handle).
+        If its quota is still used up, QUOTA_STRIKES refusals later Ember moves on again."""
+        index, _ = self.left_for_quota
+        self.left_for_quota = None
+        self.index, self.failed, self.quota_strikes = index, 0, 0
+        self._told.clear()
+        session.forget()
+        print(f"[SESSION] Trying {self.current} again (left it {QUOTA_RETRY_S / 60:.0f} min ago for quota).",
+              flush=True)
 
     def _tell(self, key, message):
         if key in self._told:

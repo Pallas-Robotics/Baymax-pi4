@@ -2051,6 +2051,8 @@ def _handover_due(now):
     GO_AWAY_HANDLE_WAIT_S after that turn or the GoAway."""
     if now - _reply_audible_until < HANDOVER_AFTER_REPLY_S and now - _go_away_at < HANDOVER_PATIENCE_S:
         return False
+    if not live_models.resumes_past_reset():
+        return True  # Gemini 3: no handle outlives the reset; between_turns starts a fresh session
     handle_at = handle_received_at()
     if handle_at is None:
         return True
@@ -2089,11 +2091,21 @@ async def between_turns(session):
                 print(f"[VOICE] Quiet moment: new session with the {change[1]} voice (was {change[0]}).",
                       flush=True)
                 raise _SessionHandover()
+        if _live_models.retry_due() and _between_turns(now):
+            _live_models.retry()  # the model whose quota was used up an hour ago: a fresh session
+            raise _SessionHandover()
         if (_recalled is None and _go_away_at is None and not lookup_due) or not _between_turns(now):
             continue
         if _go_away_at is not None and _handover_due(now):
-            print("[SESSION] Quiet moment: moving to a new connection before Gemini resets this one.",
-                  flush=True)
+            if live_models.resumes_past_reset():
+                print("[SESSION] Quiet moment: moving to a new connection before Gemini resets this one.",
+                      flush=True)
+            else:
+                # Gemini 3 ends the session itself an hour after it started, resumed or not.
+                from features.conversational_ability.session import forget
+                forget()
+                print("[SESSION] Quiet moment: starting a new session before Gemini ends this one; "
+                      "it gets the recent conversation in its instructions.", flush=True)
             raise _SessionHandover()
         if lookup_due:
             _recall_memories(_user_turn)  # what it finds is given at a later quiet poll

@@ -882,6 +882,7 @@ class RecalledMemoryTests(unittest.TestCase):
             "BETWEEN_TURNS_POLL_S": 0.01, "BETWEEN_TURNS_QUIET_S": 0.05, "REPLY_OWED_MAX_S": 15.0,
             "_go_away_at": None, "_turn_done_at": 0.0, "_startup_files_noted": True,  # no GoAway here (see test_v10_runtime)
             "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False),
+            "_live_models": SimpleNamespace(retry_due=lambda: False),
             "live_models": live_models, "MEMORY_NOTES_ENABLED": True,  # the opt-in these tests exercise
         }
 

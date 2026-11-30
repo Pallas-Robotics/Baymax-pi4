@@ -1,5 +1,17 @@
 # MVP (unreleased)
 
+- Gemini 3.8 as the default, made safe to run for days (found on ember-001 and against the
+  Live API, 2026-11-29):
+  - **Hourly reset:** a 3.8 session ends 60 minutes after it started even when resumed at
+    Google's GoAway, and the conversation started over. At the GoAway Ember now starts a
+    fresh session whose instructions carry the last half hour's turns; any session that
+    starts fresh mid-run gets them (`BAYMAX_FRESH_SESSION_RECAP=0` turns that off).
+  - **Quota:** four quota refusals in a row with no turn finished move Ember to the next
+    model instead of retrying for ever in silence; the first model is tried again at a quiet
+    moment an hour later.
+  - **First words:** on Gemini 3 speech is detected with high start sensitivity and 300 ms
+    of padding. With the 2.5 settings 3.8 heard "Ember, what time is it?" as "is it?" and
+    "Ember, stop." / "Ember, disengage." as nothing.
 - Gemini 3.8 Live first (needs software-lead approval): `BAYMAX_LIVE_MODELS` now defaults
   to `gemini-3.8-live` (GA since 2026-09-15), then the 2.5 native-audio preview as the
   automatic fallback. Joe's `live_models` fallback, `adapt()` (no `thinking_config`,

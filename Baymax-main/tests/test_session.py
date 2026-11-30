@@ -255,6 +255,79 @@ class LiveModelTests(unittest.TestCase):
         self.assertFalse(choice.move_on(api_error(1011, QUOTA), set_up=False, served=False))
         self.assertEqual(choice.current, OLD)
 
+    def test_quota_used_up_moves_to_the_next_model_and_tries_the_first_again_an_hour_later(self):
+        """2026-11-29: a key's gemini-3.8-live quota ran out after an afternoon of sessions and
+        every connect was refused for hours. Ember used to retry 3.8 for ever, silent."""
+        clock = SimpleNamespace(now=1000.0)
+        choice = live_models.ModelChoice([NEW, OLD], clock=lambda: clock.now)
+        session.remember(update("issued by 3.8"))
+        refused = api_error(1011, QUOTA)
+        with patch("builtins.print"):
+            for _ in range(live_models.QUOTA_STRIKES - 1):
+                self.assertFalse(choice.move_on(refused, set_up=False, served=False))   # may be a passing limit
+            self.assertEqual(choice.current, NEW)
+            self.assertFalse(choice.retry_due())
+            self.assertTrue(choice.move_on(refused, set_up=False, served=False))        # used up: 2.5 now
+        self.assertEqual(choice.current, OLD)
+        self.assertEqual(session.extend_config({})["session_resumption"], {})            # 3.8's handle is gone
+        clock.now += live_models.QUOTA_RETRY_S - 1
+        self.assertFalse(choice.retry_due())
+        clock.now += 2
+        self.assertTrue(choice.retry_due())
+        session.remember(update("issued by 2.5"))
+        with patch("builtins.print") as printed:
+            choice.retry()
+        self.assertEqual(choice.current, NEW)
+        self.assertIn("Trying gemini-3.8-live again", printed.call_args.args[0])
+        self.assertEqual(session.extend_config({})["session_resumption"], {})            # a fresh session
+        self.assertFalse(choice.retry_due())                                             # once per fallback
+
+    def test_a_turn_between_quota_closes_or_a_single_model_never_moves(self):
+        choice = live_models.ModelChoice([NEW, OLD])
+        refused = api_error(1011, QUOTA)
+        for _ in range(live_models.QUOTA_STRIKES * 2):
+            self.assertFalse(choice.move_on(refused, set_up=False, served=False))
+            self.assertFalse(choice.move_on(ConnectionResetError(), set_up=True, served=True))  # it answered
+        self.assertEqual(choice.current, NEW)
+        only = live_models.ModelChoice([NEW])
+        for _ in range(live_models.QUOTA_STRIKES * 2):
+            self.assertFalse(only.move_on(refused, set_up=False, served=False))
+        self.assertEqual(only.current, NEW)
+        self.assertTrue(live_models.out_of_quota(ExceptionGroup("s", [ConnectionResetError(), refused])))
+        self.assertFalse(live_models.out_of_quota(ConnectionResetError()))
+
+    def test_gemini_3_hears_the_start_of_speech(self):
+        """With Ember's 2.5 settings gemini-3.8-live lost the first words ("Ember, what time is
+        it?" arrived as "is it?"; "Ember, stop." as nothing), 2026-11-29."""
+        base = {"realtime_input_config": {"automatic_activity_detection": {
+            "disabled": False, "start_of_speech_sensitivity": "START_SENSITIVITY_LOW",
+            "end_of_speech_sensitivity": "END_SENSITIVITY_LOW", "prefix_padding_ms": 0, "silence_duration_ms": 400}}}
+        with patch.dict(os.environ, {"BAYMAX_SPEECH_START_SENSITIVITY": ""}):
+            detection = live_models.adapt(base, NEW)["realtime_input_config"]["automatic_activity_detection"]
+            self.assertEqual(detection["start_of_speech_sensitivity"], "START_SENSITIVITY_HIGH")
+            self.assertEqual(detection["prefix_padding_ms"], live_models.GEMINI_3_PREFIX_PADDING_MS)
+            self.assertEqual(detection["end_of_speech_sensitivity"], "END_SENSITIVITY_LOW")   # untouched
+            self.assertEqual(detection["silence_duration_ms"], 400)
+            self.assertIs(live_models.adapt(base, OLD), base)                                 # 2.5: as it was
+            enum = copy.deepcopy(base)
+            enum["realtime_input_config"]["automatic_activity_detection"]["start_of_speech_sensitivity"] = \
+                types.StartSensitivity.START_SENSITIVITY_LOW
+            adapted = live_models.adapt(enum, NEW)["realtime_input_config"]["automatic_activity_detection"]
+            self.assertEqual(adapted["start_of_speech_sensitivity"], types.StartSensitivity.START_SENSITIVITY_HIGH)
+        with patch.dict(os.environ, {"BAYMAX_SPEECH_START_SENSITIVITY": "low"}):                # a set value decides
+            detection = live_models.adapt(base, NEW)["realtime_input_config"]["automatic_activity_detection"]
+            self.assertEqual(detection["start_of_speech_sensitivity"], "START_SENSITIVITY_LOW")
+            self.assertEqual(detection["prefix_padding_ms"], live_models.GEMINI_3_PREFIX_PADDING_MS)
+        self.assertEqual(base["realtime_input_config"]["automatic_activity_detection"]["prefix_padding_ms"], 0)
+
+    def test_gemini_3_sessions_do_not_outlive_googles_reset(self):
+        self.assertTrue(live_models.resumes_past_reset(OLD))
+        self.assertFalse(live_models.resumes_past_reset(NEW))
+        with patch.object(live_models, "in_use", None):
+            self.assertTrue(live_models.resumes_past_reset())      # before run() connects, tests, v8
+        with patch.object(live_models, "in_use", NEW):
+            self.assertFalse(live_models.resumes_past_reset())
+
     def test_a_model_this_key_cannot_use_is_replaced_at_once_and_kept(self):
         choice = live_models.ModelChoice([OLD, NEW])
         session.remember(update("issued by 2.5"))
