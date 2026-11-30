@@ -480,6 +480,9 @@ if ONLY_WHEN_ADDRESSED:
 # Optional strict transcript gate. Off by default: its name/20 s rule drops
 # direct questions after an ordinary pause. Gemini still judges conversational intent.
 from features.conversational_ability.addressing import AddressGate
+# A newer reply replaces what is still queued of an older one (BAYMAX_LATEST_REPLY_ONLY=0 keeps both).
+from features.conversational_ability import latest_reply
+_latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
 from features.conversational_ability.session import connection_lost, handle_received_at, not_tried
 # People recognition also holds replies while people talk to each other (conversation.py).
 _address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "0") == "1",
@@ -574,6 +577,21 @@ OUTPUT_CHANNELS = 1 # Gemini returns mono
 # Mic block: 20 ms at 48 kHz, two whole 10 ms frames for the WebRTC audio cleanup
 # (processing.py). 1024 samples left it carrying 10 ms of every block to the next.
 CHUNK_SIZE = 960
+
+def mic_buffer_latency():
+    """Seconds of ALSA capture buffer. PortAudio's default on a raw hw: mic is only
+    43-64 ms (so is 'high'), so one late callback overflows and loses speech. 0.2 s
+    gives a 256 ms buffer for ~15 ms more capture delay (PortAudio picks larger periods)."""
+    try:
+        value = float(os.getenv("BAYMAX_MIC_BUFFER_S", "0.2"))
+        if not 0 < value <= 2:
+            raise ValueError
+        return value
+    except ValueError:
+        print("[AUDIO] Invalid BAYMAX_MIC_BUFFER_S; using 0.2.", flush=True)
+        return 0.2
+
+MIC_BUFFER_S = mic_buffer_latency()
 
 # ─── Queues & Buffers ─────────────────────────────────────────────────────────
 audio_queue_mic = asyncio.Queue()
@@ -1804,6 +1822,7 @@ async def listen_audio():
         channels=INPUT_CHANNELS,
         dtype="int16",
         blocksize=CHUNK_SIZE,
+        latency=MIC_BUFFER_S,
         callback=audio_callback,
     )
     if _audio_enhancer is not None:
@@ -2248,6 +2267,7 @@ async def receive_audio(session):
 
     user_said = _TurnTranscript("user")
     gemini_said = _TurnTranscript("gemini")
+    _latest_reply.reset()
 
     receive_failures = 0
     while True:
@@ -2264,6 +2284,7 @@ async def receive_audio(session):
                 if response.tool_call:
                     _reply_owed_since = time.monotonic()  # Gemini answers once it has the result
                     _address_gate.tool_call()
+                    _latest_reply.tool_call()
                     _tool_calls_running += 1
                     try:
                         await public_toolkit.handle_tool_call(session, response.tool_call)
@@ -2295,6 +2316,8 @@ async def receive_audio(session):
                 if server_content.input_transcription:
                     text = server_content.input_transcription.text
                     monitor.transcribe("user", text)
+                    if text:
+                        _latest_reply.heard(text)
                     if text and text.strip():
                         monitor.emit("thinking", "User speech received; waiting for Gemini")
                         _transcript_add("user", text)
@@ -2363,6 +2386,12 @@ async def receive_audio(session):
                                 monitor.emit("speaking", "Gemini is producing reply audio")
                                 with _gemini_speaking_lock:
                                     _gemini_speaking = True
+
+                                if new_turn and _latest_reply.new_reply():
+                                    queued = len(_playback_buffer)  # Older reply still waiting to play.
+                                    if queued:
+                                        _flush_playback()
+                                        _latest_reply.dropped(queued / (RECEIVE_SAMPLE_RATE * 2 * OUTPUT_CHANNELS))
 
                                 # --- AUDIO UPSAMPLING MAGIC (24kHz -> 48kHz) ---
                                 audio_array = np.frombuffer(data, dtype=np.int16)

@@ -135,6 +135,17 @@ class V10RuntimeTests(unittest.TestCase):
         self.assertEqual(out.tobytes(), b"\x07\x00" * 4)
         enhancer.rendered.assert_called_once_with(b"\x07\x00" * 4, None)
 
+    def test_mic_gets_a_deep_capture_buffer_with_a_validated_override(self):
+        # PortAudio's default 64 ms hw: capture buffer overflowed on every late callback.
+        with patch('test_public_core_integration.CORE', V10):
+            buffer = load_function('mic_buffer_latency', {'os': os})
+        for env, expected in [({}, .2), ({'BAYMAX_MIC_BUFFER_S': '0.5'}, .5),
+                              ({'BAYMAX_MIC_BUFFER_S': 'bad'}, .2), ({'BAYMAX_MIC_BUFFER_S': '0'}, .2),
+                              ({'BAYMAX_MIC_BUFFER_S': '9'}, .2)]:
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(buffer(), expected)
+        self.assertIn("latency=MIC_BUFFER_S,", self.source())
+
     def test_stale_microphone_audio_is_dropped(self):
         async def exercise(stale):
             mic_queue = asyncio.Queue()
@@ -172,7 +183,8 @@ class V10RuntimeTests(unittest.TestCase):
         with patch("test_public_core_integration.CORE", V10), \
                 patch("features.conversational_ability.session.on_server_message") as seen:
             receive = load_function("receive_audio", {"asyncio": asyncio, "time": time,
-                "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "monitor": monitor})
+                "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "monitor": monitor,
+                "_latest_reply": SimpleNamespace(reset=lambda: None)})
             with self.assertRaises(asyncio.CancelledError):
                 asyncio.run(receive(Session()))
         self.assertEqual(seen.call_args.args[0].session_resumption_update, update)
@@ -369,6 +381,7 @@ class ReconnectTests(unittest.TestCase):
             return load_function("receive_audio", {"asyncio": asyncio, "time": time,
                 "RECEIVE_FAILURES_BEFORE_RECONNECT": 3, "connection_lost": connection_lost,
                 "monitor": SimpleNamespace(emit=Mock(), timing=Mock()),
+                "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False),
                 "_TurnTranscript": lambda speaker: (transcripts or {}).get(speaker, SimpleNamespace(flush=lambda: None))})
 
     @staticmethod
@@ -852,7 +865,10 @@ class ReconnectTests(unittest.TestCase):
                                               model_turn=None, turn_complete=True, interrupted=False))
                     raise asyncio.CancelledError()
                 return stream()
-        ns = {"asyncio": asyncio, "time": time, "monitor": SimpleNamespace(emit=Mock(), finish_transcripts=Mock(),
+        ns = {"asyncio": asyncio, "time": time,
+              "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None,
+                                               new_reply=lambda: False),
+              "monitor": SimpleNamespace(emit=Mock(), finish_transcripts=Mock(),
                                                                          timing=Mock()),
               "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "_address_gate": Mock(),
               "_gemini_speaking_lock": threading.Lock(), "_gemini_speaking": False, "_go_away_at": None}
@@ -1118,7 +1134,7 @@ class RealTimeThreadTests(unittest.TestCase):
               "_people": SimpleNamespace(feed_audio=lambda *a: None), "_mic_alignment": SimpleNamespace(fix=lambda block: block, flips=0, shifted=False), "_mic_alignment_shown": 0, "_gemini_speaking": False,
               "audio_queue_mic": asyncio.Queue(), "INTERRUPT_RMS_THRESHOLD": 1000,
               "_initiation_ts_lock": threading.Lock(), "_last_loud_mic_ts": 0.0,
-              "sd": SimpleNamespace(InputStream=Stream), "SEND_SAMPLE_RATE": 48000, "CHUNK_SIZE": 960,
+              "sd": SimpleNamespace(InputStream=Stream), "SEND_SAMPLE_RATE": 48000, "CHUNK_SIZE": 960, "MIC_BUFFER_S": .2,
               "_playback_lock": threading.Lock(), "_playback_buffer": b"", "_transcript_lock": threading.Lock(),
               "_transcript": [], "_transcript_saved": 0, "_mic_statuses": 0, "_mic_statuses_shown": 0}
         with patch("test_public_core_integration.CORE", V10):
@@ -1170,7 +1186,7 @@ class RealTimeThreadTests(unittest.TestCase):
               "audio_queue_mic": asyncio.Queue(), "INTERRUPT_RMS_THRESHOLD": 1000,
               "_initiation_ts_lock": threading.Lock(), "_last_loud_mic_ts": 0.0, "_mic_level": None,
               "_mic_statuses": 0, "_mic_status": "", "_mic_statuses_shown": 0,
-              "sd": SimpleNamespace(InputStream=Stream), "SEND_SAMPLE_RATE": 48000, "CHUNK_SIZE": 960,
+              "sd": SimpleNamespace(InputStream=Stream), "SEND_SAMPLE_RATE": 48000, "CHUNK_SIZE": 960, "MIC_BUFFER_S": .2,
               "_playback_lock": threading.Lock(), "_playback_buffer": b"", "_transcript_lock": threading.Lock(),
               "_transcript": [], "_transcript_saved": 0}
         with patch("test_public_core_integration.CORE", V10):

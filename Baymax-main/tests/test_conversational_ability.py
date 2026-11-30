@@ -42,13 +42,29 @@ class AudioInputTests(unittest.TestCase):
                 'realtime_input_config': {'turn_coverage': 'TURN_INCLUDES_ONLY_ACTIVITY'}}
         for enhancement in ('0', '1'):
             with patch.dict(os.environ, {'BAYMAX_AUDIO_ENHANCEMENT': enhancement,
-                                        'BAYMAX_INTERRUPTION_ENABLED': '0'}):
+                                        'BAYMAX_INTERRUPTION_ENABLED': '0',
+                                        'BAYMAX_INTERRUPT_WHILE_THINKING': '0'}):
                 result = extend_config(base)
             self.assertEqual(result['realtime_input_config']['activity_handling'], 'NO_INTERRUPTION')
             self.assertEqual(result['realtime_input_config']['turn_coverage'], 'TURN_INCLUDES_ONLY_ACTIVITY')
             self.assertEqual(result['speech_config'], base['speech_config'])
             self.assertIn('input_audio_transcription', result)
             self.assertNotIn('activity_handling', base['realtime_input_config'])
+
+    def test_new_speech_cancels_a_reply_gemini_is_preparing_only_while_ember_is_muted(self):
+        # Interruptions off + mic muted during Ember's voice (the MVP): speech can only
+        # reach Gemini before a reply plays, so it may cancel that reply (2026-11-13 test).
+        cases = [({}, 'START_OF_ACTIVITY_INTERRUPTS'),
+                 ({'BAYMAX_INTERRUPT_WHILE_THINKING': '0'}, 'NO_INTERRUPTION'),
+                 ({'BAYMAX_MUTE_MIC_DURING_REPLY': '0'}, 'NO_INTERRUPTION')]  # Echo could cut Ember off.
+        for extra, expected in cases:
+            env = {'BAYMAX_AUDIO_ENHANCEMENT': '1', 'BAYMAX_INTERRUPTION_ENABLED': '0', **extra}
+            with self.subTest(extra=extra), patch.dict(os.environ, env, clear=True):
+                result = extend_config({})
+            self.assertEqual(result['realtime_input_config']['activity_handling'], expected)
+        with patch.dict(os.environ, {'BAYMAX_AUDIO_ENHANCEMENT': '0', 'BAYMAX_INTERRUPTION_ENABLED': '0'}, clear=True):
+            # Without audio cleanup there is no mute, so nothing changes.
+            self.assertEqual(extend_config({})['realtime_input_config']['activity_handling'], 'NO_INTERRUPTION')
 
     def test_disabled_configuration_is_unchanged_and_enabled_preserves_model_audio(self):
         base = {'speech_config': {'voice': 'same'}, 'realtime_input_config': {'automatic_activity_detection': {'silence_duration_ms': 100}}}
@@ -129,13 +145,29 @@ class AudioInputTests(unittest.TestCase):
         np.testing.assert_array_equal(out[480:], samples[:-480])
         self.assertEqual(np.count_nonzero(out), 3840)
 
-    def test_reference_is_bounded_and_missing_render_is_silence(self):
+    def test_reference_is_bounded_and_missing_render_is_near_silence(self):
         dsp = FakeDSP()
         enhancer = InputEnhancer(processor=dsp)
         enhancer.process(np.ones(1024, dtype=np.int16))
-        self.assertTrue(all(not np.any(far) for _, far in dsp.frames))
+        self.assertTrue(all(np.max(np.abs(far)) <= 1 for _, far in dsp.frames))
         enhancer.rendered(b'\1\0' * 100000)
         self.assertLessEqual(len(enhancer.render_buffer), 24000)
+
+    def test_silent_reference_is_dithered_but_real_speaker_audio_is_exact(self):
+        # Exact zeros push adapted WebRTC AEC into denormal floats (~30x slower per
+        # frame), so silence becomes +/-1 LSB; played audio must reach AEC unchanged.
+        enhancer = InputEnhancer(processor=FakeDSP())
+        enhancer.rendered(bytes(2048))
+        silent = enhancer._reference(1024)
+        self.assertEqual(silent.dtype, np.int16)
+        self.assertLessEqual(int(np.max(np.abs(silent))), 1)
+        self.assertTrue(np.any(silent))
+        played = np.arange(1, 601, dtype=np.int16) * 7
+        enhancer.rendered(played.tobytes())
+        partial = enhancer._reference(1024)
+        self.assertEqual(len(partial), 1024)
+        np.testing.assert_array_equal(partial[:600], played)
+        self.assertLessEqual(int(np.max(np.abs(partial[600:]))), 1)
 
     def test_dsp_failure_keeps_raw_input_and_disables_full_duplex(self):
         dsp = FakeDSP()
@@ -400,7 +432,7 @@ class AudioInputTests(unittest.TestCase):
             '_audio_record_queue': raw_recording, 'audio_queue_mic': microphone,
             '_people': SimpleNamespace(feed_audio=lambda *a: None), '_mic_alignment': SimpleNamespace(fix=lambda block: block), '_gemini_speaking': False, '_playback_buffer': b'',
             'INTERRUPT_RMS_THRESHOLD': 1000, 'sd': SimpleNamespace(InputStream=Stream),
-            'SEND_SAMPLE_RATE': 48000, 'CHUNK_SIZE': 1024})
+            'SEND_SAMPLE_RATE': 48000, 'CHUNK_SIZE': 1024, 'MIC_BUFFER_S': .2})
         async def run():
             try:
                 await asyncio.wait_for(listen(), .02)

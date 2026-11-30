@@ -40,6 +40,21 @@ def comfort_noise():
     return os.getenv('BAYMAX_COMFORT_NOISE', '0') == '1'
 
 
+def interrupt_while_thinking():
+    """New speech cancels a reply Gemini is still preparing, even with interruptions off.
+
+    Safe only while the mic is muted during Ember's voice: then Gemini never hears
+    Ember (no echo barge-in) and the person still cannot talk over Ember; speech
+    can only reach Gemini before the reply starts playing (or within Gemini's
+    ~0.5 s speech detection after it does, which cuts that reply short).
+    Measured 2026-11-13 against Gemini Live (Q2 asked 0.5-1.5 s after Q1, 3 runs
+    each, plus 5 more at 0.5 s): NO_INTERRUPTION answered Q1 and lost Q2 14/14
+    (Ember's reply muted 2.9-4.6 s of it); this answered Q2 13/14, 1.1-2.1 s after
+    it ended (one 4.1 s), the same as a single question (1.1-1.6 s).
+    """
+    return os.getenv('BAYMAX_INTERRUPT_WHILE_THINKING', '1') != '0' and mute_during_reply()
+
+
 def extend_config(config):
     interruptions = os.getenv('BAYMAX_INTERRUPTION_ENABLED', '1') != '0'
     silence = None
@@ -75,7 +90,8 @@ def extend_config(config):
         'disabled': False, 'start_of_speech_sensitivity': 'START_SENSITIVITY_' + sensitivity.upper(),
         'end_of_speech_sensitivity': 'END_SENSITIVITY_' + end_sensitivity.upper(),
         'prefix_padding_ms': 0, 'silence_duration_ms': silence if silence is not None else 500}
-    realtime['activity_handling'] = 'START_OF_ACTIVITY_INTERRUPTS' if interruptions else 'NO_INTERRUPTION'
+    interrupts = interruptions or interrupt_while_thinking()
+    realtime['activity_handling'] = 'START_OF_ACTIVITY_INTERRUPTS' if interrupts else 'NO_INTERRUPTION'
     return result
 
 
@@ -208,6 +224,7 @@ class InputEnhancer:
         except ValueError:
             self.max_lag_ms = 1000.0
         self.dropped_ms = 0.0
+        self.dither_rng = np.random.default_rng()
         self.live_reported = None
         self.clock = clock
         self.rate = rate
@@ -327,7 +344,19 @@ class InputEnhancer:
         with self.lock:
             pcm = bytes(self.render_buffer[:wanted])
             del self.render_buffer[:wanted]
-        return np.frombuffer(pcm + b'\0' * (wanted - len(pcm)), dtype=np.int16)
+        reference = np.frombuffer(pcm, dtype=np.int16)
+        # Never hand WebRTC exact digital silence: once AEC has adapted to Ember's
+        # voice, an all-zero reference decays its filters into denormal floats and
+        # each 10 ms frame costs ~9 ms instead of ~0.3 ms, overflowing the mic.
+        # ±1 LSB (-90 dBFS) is inaudible; real speaker audio passes through untouched.
+        if not np.any(reference):
+            return self._dither(samples)
+        if len(reference) < samples:
+            reference = np.concatenate((reference, self._dither(samples - len(reference))))
+        return reference
+
+    def _dither(self, count):
+        return self.dither_rng.integers(-1, 2, count, dtype=np.int16)
 
     @staticmethod
     def levels(samples):

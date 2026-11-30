@@ -166,7 +166,7 @@ class WaitingCueTests(unittest.TestCase):
                      '_audio_record_queue': recordings, 'audio_queue_mic': microphone,
                      '_people': SimpleNamespace(feed_audio=lambda *a: None), '_mic_alignment': SimpleNamespace(fix=lambda block: block), '_gemini_speaking': False, '_playback_buffer': b'',
                      'INTERRUPT_RMS_THRESHOLD': 1000, 'sd': SimpleNamespace(InputStream=Stream),
-                     'SEND_SAMPLE_RATE': 48000, 'CHUNK_SIZE': 1024}
+                     'SEND_SAMPLE_RATE': 48000, 'CHUNK_SIZE': 1024, 'MIC_BUFFER_S': .2}
         with patch('test_public_core_integration.CORE', CORE):
             listen = load_function('listen_audio', namespace)
         async def exercise():

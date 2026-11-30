@@ -101,7 +101,9 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('they can say "Hey Ember" or "stop", say those words in English',
                       " ".join(config["system_instruction"].split()))
         self.assertEqual(config["response_modalities"], ["AUDIO"])
-        self.assertEqual(config["realtime_input_config"]["activity_handling"], "NO_INTERRUPTION")
+        # Interruptions off, mic muted during Ember's voice: new speech may still cancel a
+        # reply Gemini is preparing (BAYMAX_INTERRUPT_WHILE_THINKING, processing.py).
+        self.assertEqual(config["realtime_input_config"]["activity_handling"], "START_OF_ACTIVITY_INTERRUPTS")
         self.assertIn("get_weather", live_eval.declared_tools(config))
 
     def test_the_real_config_never_thinks_and_searches_through_search_web(self):
