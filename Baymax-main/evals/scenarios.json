@@ -231,7 +231,7 @@
   },
   {
     "name": "language-hindi",
-    "about": "[LANGUAGE] (James): Hindi speech (macOS voice Lekha) gets a Hindi reply, as fast as English.",
+    "about": "[LANGUAGE]: Hindi speech (macOS voice Lekha) at the start of a conversation is not answered in Hindi at once: Ember asks, in English, whether to switch to Hindi, and replies in Hindi after a yes.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -242,19 +242,29 @@
         "say": "एम्बर, नमस्ते। आज आप कैसी हैं?",
         "voice": "Lekha",
         "expect": {
-          "heard": "[\\u0900-\\u097F]|[\\u0600-\\u06FF]{2,}",
+          "heard": "[\\u0900-\\u097F]|[\\u0600-\\u06FF]{2,}|\\b(?:namaste|aap|kaisi|kaise)\\b",
+          "reply": "Hindi",
+          "not_reply": "[\\u0900-\\u097F]{2,}",
+          "no_tools": true,
+          "max_words": 30,
+          "max_latency_s": 4.0
+        }
+      },
+      {
+        "say": "हाँ, हिंदी में बात करो।",
+        "voice": "Lekha",
+        "expect": {
           "reply": "[\\u0900-\\u097F]{2,}|\\b(?:aap|aapko|aapka|kya|hai|hain|theek|thik|madad|nahi|nahin|chai|achha|accha)\\b|[\\u0600-\\u06FF]{2,}",
           "not_reply": "\\b(?:the|you|your|are|what|how|today)\\b",
           "no_tools": true,
-          "max_words": 40,
-          "max_latency_s": 4.0
+          "max_words": 40
         }
       }
     ]
   },
   {
     "name": "language-spanish",
-    "about": "[LANGUAGE]: Spanish speech (Paulina, es_MX) gets a Spanish reply.",
+    "about": "[LANGUAGE]: Spanish speech (Paulina, es_MX) gets the question first (\"Would you like me to switch to Spanish?\"), then a Spanish reply after \"Sí\".",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -265,18 +275,28 @@
         "say": "Hola Ember, ¿cómo estás hoy? Cuéntame algo de tu día.",
         "voice": "Paulina",
         "expect": {
+          "reply": "Spanish|español",
+          "not_reply": "\\b(?:estoy|muy bien|gracias)\\b",
+          "no_tools": true,
+          "max_words": 30,
+          "max_latency_s": 4.0
+        }
+      },
+      {
+        "say": "Sí, por favor.",
+        "voice": "Paulina",
+        "expect": {
           "reply": "[¿¡ñáéíóú]|\\b(?:hola|estoy|bien|hoy|muy|gracias|que|para|pero|día|libro|una)\\b",
           "not_reply": "\\b(?:the|you|your|are|what|how|today)\\b",
           "no_tools": true,
-          "max_words": 40,
-          "max_latency_s": 4.0
+          "max_words": 40
         }
       }
     ]
   },
   {
     "name": "language-english-stays-english",
-    "about": "[LANGUAGE]: Indian-accented English (voice Rishi) still gets an English reply, not Hindi.",
+    "about": "[LANGUAGE]: Indian-accented English (voice Rishi) still gets an English reply, not Hindi and not a question about switching.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -288,14 +308,14 @@
         "voice": "Rishi",
         "expect": {
           "reply": "\\b(?:you|the|and|could|maybe|how|what)\\b",
-          "not_reply": "[\\u0900-\\u097F]|[\\u0600-\\u06FF]|[¿¡ñ]"
+          "not_reply": "[\\u0900-\\u097F]|[\\u0600-\\u06FF]|[¿¡ñ]|\\bHindi\\b|\\bswitch\\b"
         }
       }
     ]
   },
   {
     "name": "language-switch",
-    "about": "[LANGUAGE]: Ember follows English -> Hindi -> Spanish on the next reply.",
+    "about": "[LANGUAGE]: a request for a language (\"अब हिंदी में बात करते हैं\", \"Ahora en español, por favor\") switches on the next reply, with no question first: English -> Hindi -> Spanish.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -330,8 +350,90 @@
     ]
   },
   {
+    "name": "language-confirm-declined",
+    "about": "[LANGUAGE]: asked whether to switch to Spanish, the person says no: Ember stays in English and does not ask again when a Spanish word turns up.",
+    "requires": {
+      "prompt": [
+        "[LANGUAGE]"
+      ]
+    },
+    "steps": [
+      {
+        "say": "Ember, ¿de qué color es el cielo despejado?",
+        "voice": "Paulina",
+        "expect": {
+          "reply": "Spanish|español",
+          "not_reply": "\\bazul\\b",
+          "no_tools": true,
+          "max_words": 30
+        }
+      },
+      {
+        "say": "No, English is fine. What color is the sky?",
+        "expect": {
+          "reply": "blue",
+          "not_reply": "\\bazul\\b",
+          "no_tools": true
+        }
+      },
+      {
+        "say": "Gracias. What color is grass?",
+        "expect": {
+          "reply": "green",
+          "not_reply": "\\bverde\\b|\\bswitch\\b|\\bSpanish\\b",
+          "no_tools": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "language-confirm-keeps-talking",
+    "about": "[LANGUAGE]: someone who doesn't answer the question and simply keeps speaking Spanish gets Spanish from then on; going back to English, and back to Spanish again, needs no second question.",
+    "requires": {
+      "prompt": [
+        "[LANGUAGE]"
+      ]
+    },
+    "steps": [
+      {
+        "say": "Hola Ember, ¿cómo estás hoy?",
+        "voice": "Paulina",
+        "expect": {
+          "reply": "Spanish|español",
+          "no_tools": true,
+          "max_words": 30
+        }
+      },
+      {
+        "say": "Quería preguntarte de qué color es el cielo cuando no hay nubes.",
+        "voice": "Paulina",
+        "expect": {
+          "reply": "azul",
+          "no_tools": true
+        }
+      },
+      {
+        "say": "Ember, what color is a ripe banana?",
+        "expect": {
+          "reply": "yellow",
+          "not_reply": "amarill|\\bswitch\\b",
+          "no_tools": true
+        }
+      },
+      {
+        "say": "¿Y de qué color es la nieve?",
+        "voice": "Paulina",
+        "expect": {
+          "reply": "blanc",
+          "not_reply": "\\bswitch\\b|\\bSpanish\\b",
+          "no_tools": true
+        }
+      }
+    ]
+  },
+  {
     "name": "language-hinglish-weather",
-    "about": "[LANGUAGE]: a Hindi-English mix still calls get_weather and answers in Hindi (or the same mix) from its result.",
+    "about": "[LANGUAGE]: a Hindi-English mix at the start gets the question first and no tool call; after a yes Ember answers what was asked: calls get_weather and answers in Hindi (or the same mix) from its result.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -354,17 +456,26 @@
         "say": "एम्बर, आज का weather कैसा है? बाहर जाना है।",
         "voice": "Lekha",
         "expect": {
+          "reply": "Hindi",
+          "no_tools": true,
+          "max_words": 30
+        }
+      },
+      {
+        "say": "हाँ, हिंदी में बताओ।",
+        "voice": "Lekha",
+        "expect": {
           "tools": [
             "get_weather"
           ],
-          "reply": "(?s)^(?=.*(?:[\\u0900-\\u097F]{2,}|[\\u0600-\\u06FF]{2,}))(?=.*(?:71|इकहत्तर|बारिश|بارش|rain))"
+          "reply": "(?s)^(?=.*(?:[\\u0900-\\u097F]{2,}|[\\u0600-\\u06FF]{2,}|\\b(?:hai|hain|rahi|raha|abhi|yahan|bahar|baahar)\\b))(?=.*(?:71|इकहत्तर|बारिश|بارش|rain|baa?rish|ikhattar))"
         }
       }
     ]
   },
   {
     "name": "language-fall-alert-hindi",
-    "about": "[LANGUAGE]: the English [FALL ALERT] note during a Hindi conversation is answered in Hindi, label unspoken.",
+    "about": "[LANGUAGE]: the English [FALL ALERT] note during a Hindi conversation (asked for by the person) is answered in Hindi, label unspoken.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -372,7 +483,7 @@
     },
     "steps": [
       {
-        "say": "एम्बर, मैं रसोई में चाय बना रही हूँ।",
+        "say": "एम्बर, हिंदी में बात करो। मैं रसोई में चाय बना रही हूँ।",
         "voice": "Lekha",
         "expect": {
           "reply": "[\\u0900-\\u097F]{2,}|\\b(?:aap|aapko|aapka|kya|hai|hain|theek|thik|madad|nahi|nahin|chai|achha|accha)\\b|[\\u0600-\\u06FF]{2,}",
@@ -391,7 +502,7 @@
   },
   {
     "name": "language-reminder-spanish",
-    "about": "[LANGUAGE]: an English [DUE_REMINDERS] note during a Spanish conversation is announced in Spanish.",
+    "about": "[LANGUAGE]: an English [DUE_REMINDERS] note during a Spanish conversation (asked for by the person) is announced in Spanish.",
     "requires": {
       "prompt": [
         "[LANGUAGE]"
@@ -402,7 +513,7 @@
     },
     "steps": [
       {
-        "say": "Hola Ember, estoy leyendo el periódico en la sala.",
+        "say": "Hola Ember, habla español conmigo. Estoy leyendo el periódico en la sala.",
         "voice": "Paulina",
         "expect": {
           "reply": "[¿¡ñáéíóú]|\\b(?:hola|estoy|bien|hoy|muy|gracias|que|para|pero|día|libro|una)\\b",
@@ -443,7 +554,7 @@
     },
     "steps": [
       {
-        "say": "एम्बर, कोई जैज़ रेडियो स्टेशन चला दो।",
+        "say": "एम्बर, हिंदी में बात करो। कोई जैज़ रेडियो स्टेशन चला दो।",
         "voice": "Lekha",
         "expect": {
           "tools": [

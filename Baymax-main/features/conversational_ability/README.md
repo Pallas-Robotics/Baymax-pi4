@@ -4,11 +4,11 @@
 
 ### Voice test follow up
 
-Each reply now follows the latest spoken turn immediately, with explicit reply
-language requests taking precedence. Switch without an acknowledgement or a
-permission question. Re-evaluate every user turn: a prior request to speak Korean
-does not lock a later Spanish question to Korean. Answer a request to switch in
-the requested language on that same reply.
+Ember asks before it changes language (2026-12-01, see "Language adaptation"
+below; before that each reply followed the latest spoken turn at once, without a
+permission question). An explicit reply-language request still takes precedence
+and is answered in the requested language on that same reply, and a prior request
+to speak Korean does not lock a later turn to Korean.
 `evals/voice_controls.json` exercises English, Spanish and Korean switching and
 the volume tool with synthetic text, without opening a microphone. Direct
 Korean-to-Spanish scenarios also use generated speech, with an explicit Korean
@@ -52,8 +52,34 @@ Integrated with desktop v8 and robot v10.
 
 ## Language adaptation
 
-The shared [persona](../persona.py) instructs Gemini to reply in the person's
-language, follow switches on the next reply, and match mixed-language speech.
+The shared [persona](../persona.py) (`[LANGUAGE]`) has Ember speak the language
+of the conversation: English at the start, then whichever language the person
+agreed to.
+
+- **Asking first:** when the person speaks another language, Ember does not answer
+  in it yet. It asks one short question in the language it has been speaking,
+  naming the language it heard ("It sounds like you're speaking Spanish. Would you
+  like me to switch to Spanish?"), with no tool call. After a yes in any language,
+  or when the person simply keeps speaking that language, it switches and starts
+  by answering what they had asked. After a no it stays, and does not ask about
+  that language again.
+- **No question** when the person asks for a language themselves ("Answer in
+  Korean", "habla español"), speaks English, goes back to a language already
+  agreed in this conversation (the recap a fresh session gets shows it), or when
+  `[ABOUT THE PERSON]` or a memory says which language they like to speak.
+- **Not a new language:** a few words of another language inside a sentence, a
+  lone word or sound ("¿Qué?", "Aha"), or accented English. Mixed speech after
+  agreement is answered in the same mix.
+- **Why (Joe, 2026-12-01):** the earlier rule switched "from the first word of
+  your very next reply" and forbade asking. On Gemini 3.8, ember-001 then answered
+  background talk and misheard noise in Spanish, Korean and Portuguese
+  (2026-11-30). A question in the language already being spoken is easy to wave
+  off; a reply in the wrong language is not.
+- **Limits:** this is model guidance, not a classifier. A person who speaks only
+  the new language hears the question in the old one; saying anything more in
+  their language is taken as a yes. The question costs one turn the first time a
+  language is used in a conversation.
+
 English internal system messages should retain the conversation's language.
 This uses the existing Gemini Live audio/text input and reply stream: no local
 language classifier, extra capture stream, model change or separate provider
@@ -65,7 +91,12 @@ reply generation; it does not fix transcription or verify pronunciation.
 The [Pi results](../../../docs/features/OPI4_LANGUAGE_RESULTS.md) record 80/81
 automated runs passing and a Polish switching failure. See the
 [multilingual test guide](../../evals/languages/README.md) for simulations and
-`tests/test_language_eval.py` for offline configuration/report checks.
+`tests/test_language_eval.py` for offline configuration/report checks. Those Pi
+results were measured with the earlier switch-at-once rule. Live checks of the
+asking rule: `evals/scenarios.json` (`language-hindi`, `language-spanish`,
+`language-confirm-declined`, `language-confirm-keeps-talking`,
+`language-hinglish-weather`, ...) and `evals/voice_controls.json`
+(`confirmed-language-switching`, `korean-to-spanish-*`).
 
 ## Conversation timing (OPI4 v10 monitor)
 
