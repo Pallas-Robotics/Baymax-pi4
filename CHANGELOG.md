@@ -1,5 +1,18 @@
 # MVP (unreleased)
 
+- Ember asks before it changes language (`[LANGUAGE]` in `features/persona.py`; needs
+  software-lead approval, it changes the conversation prompt). Hearing another language, it
+  no longer answers in it at once: it asks one short question in the language it has been
+  speaking ("It sounds like you're speaking Spanish. Would you like me to switch to
+  Spanish?") and switches after a yes, or when the person simply keeps speaking that
+  language, starting with the answer to what they had asked. No question for an explicit
+  request ("Answer in Korean"), for English, for a language already agreed in the
+  conversation, or one a memory says the person prefers. A lone word or sound in another
+  language is not asked about. Before, Ember switched on the very next reply and was told
+  not to ask; on Gemini 3.8 it then answered background talk and misheard noise in Spanish,
+  Korean and Portuguese (ember-001, 2026-11-30). The live language scenarios and the
+  27-language conversations (which now ask for their language in the first turn) follow
+  the new rule.
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s

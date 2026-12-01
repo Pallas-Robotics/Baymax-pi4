@@ -75,9 +75,10 @@ tests/               Overall gate and feature/deployment suite definitions
 test/                Standalone chat UI regression check
 ```
 
-Ember's shared persona follows the speaker's language, follows language switches
-and mixed-language speech, and keeps English internal messages from changing the
-conversation language. This is model guidance; see the measured limitations below.
+Ember's shared persona speaks the language of the conversation, asks before it
+switches to a language it hears (unless the person asks for that language),
+follows mixed-language speech once agreed, and keeps English internal messages
+from changing the conversation language. This is model guidance; see the measured limitations below.
 
 Conversation and audio live under `features/conversational_ability`; eyes and pose
 have their own packages; toolkits group everyday, family, information and media

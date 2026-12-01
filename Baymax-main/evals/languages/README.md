@@ -8,8 +8,13 @@ is an alias of `no`. This is a candidate catalog, not proof that Ember's pinned
 config hash and date with results. Do not silently upgrade the runtime model.
 
 `scenarios.json` supplies 26 language/script/region scenarios and one Hindi-English
-mixed scenario. Each ordinary case asks a native-language question, continues in
-that language, then switches to English. Content is synthetic (sky/grass/banana
+mixed scenario. Each ordinary case asks a native-language question that ends by
+asking for that language ("Respóndeme en español, por favor."), continues in that
+language, then switches to English. The request is there because Ember asks before
+it changes language unless the person asks for one (`[LANGUAGE]` in
+`features/persona.py`); these conversations test speaking each language, and
+`evals/scenarios.json` (`language-confirm-*`, `language-hindi`, `language-spanish`)
+tests the question itself. The 25 request sentences are starter translations too. Content is synthetic (sky/grass/banana
 colors), without real people or private facts. Run `python evals/languages/fixtures.py`
 to regenerate it after changing `fixtures.py`. Prompts/TTS pronunciation still need
 review by a competent speaker; the starter translations are not certified.
