@@ -37,6 +37,8 @@ import zipfile
 
 import numpy as np
 
+from features.signal_filters import fir_filter, lowpass_fir
+
 MODEL_NAME = "vosk-model-small-en-us-0.15"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
 MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
@@ -194,12 +196,11 @@ class WakeListener:
 
     def _to_16k(self, samples):
         """48 kHz -> 16 kHz with filter state carried across blocks (no edge clicks)."""
-        from scipy.signal import firwin, lfilter
         factor = self.input_rate // RATE
         if self.fir is None:
-            self.fir = firwin(63, 0.45 * RATE, fs=self.input_rate)
+            self.fir = lowpass_fir(63, 0.45 * RATE, self.input_rate)
             self.fir_state = np.zeros(len(self.fir) - 1)
-        filtered, self.fir_state = lfilter(self.fir, 1.0, samples.astype(np.float64), zi=self.fir_state)
+        filtered, self.fir_state = fir_filter(self.fir, samples, self.fir_state)
         out = filtered[(-self.phase) % factor::factor]
         self.phase = (self.phase + len(samples)) % factor
         out = np.clip(out, -32768, 32767)

@@ -1,5 +1,17 @@
 # MVP (unreleased)
 
+- Four speedups found with flame graphs of the whole runtime (2026-12-27, simulated devices on
+  a Mac; not yet measured on a robot). CPU time before -> after:
+  - **Empty, still room:** pose no longer re-reads a picture that hasn't changed when nobody was
+    in it, 53 -> 5.7 ms per camera frame. With a person in view every frame is checked as before;
+    an empty room is still checked every second. `BAYMAX_POSE_STILL_SKIP=0` turns it off.
+  - **First voice of the day and audio setup:** `scipy.signal` (which loads scipy.stats) is no
+    longer imported for three small filters: 2.9 s -> 0.02 s, and 3.3 s -> 0.03 s
+    (`features/signal_filters.py`, output compared with scipy's in the tests).
+  - **Pose start:** MediaPipe is imported without matplotlib, 3.3 -> 1.2 s
+    (`features/mediapipe_loader.py`; `BAYMAX_MEDIAPIPE_MATPLOTLIB=1` loads it as before).
+  - **While Ember speaks:** the residual echo search is skipped when the mic is muted and its
+    result would be replaced by comfort noise, 1.7 -> 0.55 ms per 20 ms mic block.
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s

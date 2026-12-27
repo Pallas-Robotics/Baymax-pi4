@@ -323,3 +323,14 @@ NPU call stopped by the watchdog (only fake children were tested), the
 camera loop with the Orange Pi's 1-frame camera buffer (loop FPS and frame age),
 thermals over a long run, and fall accuracy at home (real rooms, older adults, two
 people in view).
+
+## Skipping an empty, still room (`still_room.py`)
+
+The camera thread skips pose for a frame only when the last frame pose looked at had nobody in it,
+no 16x16-pixel block has changed by more than 6 of 255 since then, and that was under a second ago.
+The frame then counts as "nobody", as pose said about the same picture. With a person in view, still
+or moving, pose runs on every frame, so fall detection keeps its rate. Input: the camera frame
+already in memory; output: skip or not. Nothing is stored or sent. An error turns it off for the run.
+Disable with `BAYMAX_POSE_STILL_SKIP=0`. Tests: `tests/test_still_room.py`. **To check on the
+robot:** that sensor noise in a dim room stays under the limit (else nothing is saved), and that
+someone walking in is noticed as fast as before.

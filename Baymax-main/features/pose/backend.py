@@ -44,6 +44,7 @@ import sys
 import time
 import traceback
 
+from features import mediapipe_loader
 from features.pose import models
 from features.vision_process import loading_model
 
@@ -65,6 +66,7 @@ def default_mediapipe_options(model_path):
     process) uses them for MediaPipe on the CPU, and benchmark.py/validate.py too. VIDEO
     mode is required (MediaPipeCpuBackend calls detect_for_video). The NPU/ONNX port's
     PosePipeline defaults are the same 0.5 confidences."""
+    mediapipe_loader.load()
     from mediapipe.tasks import python as mp_tasks
     from mediapipe.tasks.python import vision
     return vision.PoseLandmarkerOptions(
@@ -92,7 +94,7 @@ class MediaPipeCpuBackend(_Backend):
     device = "CPU"
 
     def __init__(self, options):
-        import mediapipe as mp
+        mp = mediapipe_loader.load()
         from mediapipe.tasks.python import vision
         self._mp = mp
         self._landmarker = vision.PoseLandmarker.create_from_options(options)

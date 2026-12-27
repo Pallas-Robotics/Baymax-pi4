@@ -1537,6 +1537,8 @@ def _fall_detection_thread():
     fps_history = collections.deque(maxlen=30)
     last_dbg_t = 0.0
 
+    from features.pose.still_room import StillRoom
+    still_room = StillRoom()
     landmarker = None
     pose_restarts = 0          # one restart on the CPU per run, at start or after a failure
     video_only = "[CAM] Pose unavailable; video only, no fall detection or face presence until Ember restarts."
@@ -1574,7 +1576,9 @@ def _fall_detection_thread():
             if landmarker is not None:
                 pose_t0 = time.monotonic()
                 try:
-                    landmarks = landmarker.detect(frame)
+                    if not still_room.skip(frame):
+                        landmarks = landmarker.detect(frame)
+                        still_room.checked(landmarks)
                 except RuntimeError as error:  # vision process died, hung (and was stopped) or its model raised
                     landmarker.close()
                     landmarker = None
