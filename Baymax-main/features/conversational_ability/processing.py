@@ -7,6 +7,7 @@ import time
 
 import numpy as np
 import runtime_monitor as monitor
+from features.signal_filters import butter_sos, sosfilt
 from .echo import ResidualEcho
 
 _active_enhancer = None
@@ -102,17 +103,16 @@ class FanFilter:
     95% of its noise is under 211 Hz while speech intelligibility sits at 300-3400 Hz.
     """
     def __init__(self, rate, cutoff_hz):
-        from scipy.signal import butter, sosfilt
-        self.sosfilt = sosfilt
         self.cutoff = cutoff_hz
-        self.sos = butter(4, cutoff_hz, btype='highpass', fs=rate, output='sos')
+        self.sos = butter_sos(4, cutoff_hz, 'highpass', rate)
+        sosfilt(self.sos, np.zeros(1))
         self.reset()
 
     def reset(self):
         self.state = np.zeros((self.sos.shape[0], 2))
 
     def __call__(self, samples):
-        out, self.state = self.sosfilt(self.sos, samples.astype(np.float64), zi=self.state)
+        out, self.state = sosfilt(self.sos, samples, self.state)
         np.rint(out, out=out)                 # in place: this runs in every mic callback
         np.clip(out, -32768, 32767, out=out)
         return out.astype(np.int16)
@@ -149,9 +149,7 @@ class ComfortNoise:
         self.rng = np.random.default_rng(seed)
         noise = self.rng.standard_normal(int(rate * seconds))
         try:
-            from scipy.signal import butter, sosfilt
-            sos = butter(4, [100, min(7000, 0.45 * rate)], btype='bandpass', fs=rate, output='sos')
-            noise = sosfilt(sos, noise)
+            noise, _ = sosfilt(butter_sos(4, (100, min(7000, 0.45 * rate)), 'bandpass', rate), noise)
         except Exception:
             pass  # white noise: still steady, only a few dB quieter after Gemini resamples
         self.table = (noise / (np.sqrt(np.mean(noise ** 2)) or 1.0)).astype(np.float32)
@@ -418,14 +416,17 @@ class InputEnhancer:
             self.far_pending = self.far_pending[count:]
             ready = np.concatenate(chunks)
             result, self.output = ready[:len(samples)].copy(), ready[len(samples):]
+            # Mute only for Ember's own voice: an audiobook must not deafen Ember for a whole chapter.
+            muted = self.mute_during_reply and voice_guard
             try:
-                result = self.residual.process(result, echo_guard)
+                if muted:
+                    self.residual.skip()
+                else:
+                    result = self.residual.process(result, echo_guard)
             except Exception:
                 self.residual.enabled = False
                 self.residual.metrics = {'state': 'disabled after error; WebRTC retained', 'correlation': 0.0}
                 print('[AUDIO] Residual detector disabled after error; WebRTC continues.', flush=True)
-            # Mute only for Ember's own voice: an audiobook must not deafen Ember for a whole chapter.
-            muted = self.mute_during_reply and voice_guard
             withheld = False
             if not muted:
                 for gate in list(input_gates):

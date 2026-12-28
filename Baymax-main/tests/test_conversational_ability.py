@@ -272,7 +272,9 @@ class AudioInputTests(unittest.TestCase):
             if name.startswith('scipy'):
                 raise ImportError('no scipy')
             return real_import(name, *args, **kwargs)
-        with patch('builtins.__import__', side_effect=no_scipy):
+        from features import signal_filters
+        with patch('builtins.__import__', side_effect=no_scipy), \
+                patch.object(signal_filters, '_compiled', return_value=None):
             enhancer = InputEnhancer(processor=FakeDSP(), fan_filter_hz=200)
         self.assertIsNone(enhancer.fan_filter)
         near = np.full(960, 1000, dtype=np.int16)

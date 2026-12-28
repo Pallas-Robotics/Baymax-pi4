@@ -39,6 +39,15 @@ class ResidualEcho:
                 del self.history[:-self.maximum]
             self.updated = self.clock()
 
+    def skip(self):
+        """A block nobody will hear (the mic is muted during Ember's reply): searching it for
+        echo cost more than the rest of the cleanup, and the result was replaced by comfort
+        noise. The next block that counts starts a fresh search, as after a quiet speaker."""
+        self.capture = np.empty(0, dtype=np.float64)
+        self.previous_delay = None
+        self.matches = 0
+        self.metrics = {'state': 'skipped; mic muted during the reply', 'correlation': 0.0}
+
     def process(self, samples, active):
         if not self.enabled:
             self.metrics = {'state': 'disabled; WebRTC retained', 'correlation': 0.0}
