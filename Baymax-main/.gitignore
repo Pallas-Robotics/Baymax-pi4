@@ -34,6 +34,7 @@ users.json
 toolkit_feed_preferences.json
 voice_volume.json
 ember_voice.json
+ember_language.json
 .toolkit-prefs-*
 .local-review/
 .venv/

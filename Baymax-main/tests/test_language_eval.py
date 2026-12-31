@@ -22,19 +22,30 @@ class LanguageEvaluationTests(unittest.TestCase):
             _, config = live_eval.mvp_session()
         prompt = config['system_instruction']
         self.assertIn('[LANGUAGE]', prompt)
-        self.assertIn('switch with them on your next reply', prompt)
+        self.assertIn('you change language only after the person agrees', prompt)
         self.assertIn('reply in the same mix', prompt)
 
-    def test_language_policy_is_immediate_and_respects_explicit_override(self):
+    def test_language_policy_asks_before_switching_and_respects_explicit_requests(self):
+        # 2026-12-01 (Joe): Ember asks before it answers in a language it heard. Before, it
+        # switched "from the first word of your very next reply" without asking, and on Gemini
+        # 3.8 answered background talk and noise in Spanish, Korean or Portuguese.
         _, config = live_eval.mvp_session()
         prompt = ' '.join(config['system_instruction'].split())
         self.assertEqual(prompt.count('[LANGUAGE]'), 1)
-        self.assertIn('from the first word of your very next reply', prompt)
-        self.assertIn('An explicit request for a response language overrides', prompt)
-        self.assertIn('Otherwise, choose from the person\'s latest spoken turn', prompt)
-        self.assertIn('Do not wait for another turn, ask permission, or announce the switch', prompt)
-        self.assertIn('A language requested in an earlier turn does not lock later replies', prompt)
-        self.assertNotIn('Honor an explicitly requested ongoing', prompt)
+        self.assertIn('every conversation starts in English', prompt)
+        self.assertIn('do not switch yet and do not answer their question yet', prompt)
+        self.assertIn('This holds from their very first words', prompt)
+        self.assertIn('Would you like me to switch to Spanish?', prompt)
+        self.assertIn('or simply keep talking to you in that language, switch', prompt)
+        self.assertIn('If they say no, stay in the language you were speaking', prompt)
+        self.assertIn('"Answer in Korean" means answer in Korean even if asked in English', prompt)
+        self.assertIn('they never change your language and you never ask about them', prompt)
+        self.assertIn('This holds for English too. In a Japanese conversation "Thank you." is answered in Japanese', prompt)
+        self.assertIn('Only a whole sentence that is clearly in another language counts', prompt)
+        self.assertIn('to a language they have already talked with you in', prompt)
+        self.assertNotIn('English is never asked about', prompt)
+        self.assertNotIn('ask permission, or announce the switch', prompt)
+        self.assertNotIn('from the first word of your very next reply', prompt)
 
     def test_voice_followup_covers_direct_korean_to_spanish_text_and_audio(self):
         cases = live_eval.load_scenarios(Path(__file__).parents[1] / 'evals' / 'voice_controls.json')
@@ -46,7 +57,10 @@ class LanguageEvaluationTests(unittest.TestCase):
             self.assertIn('하늘', case['steps'][2][key])
             self.assertIn('hierba', case['steps'][3][key])
             self.assertNotIn('Spanish', case['steps'][3][key])
-            self.assertEqual(case['steps'][3]['expect']['not_reply'], '[가-힣]')
+            # No request preceded that Spanish question: Ember asks (in Korean) before answering it.
+            self.assertRegex('스페인어로 바꿀까요?', case['steps'][3]['expect']['reply'])
+            self.assertEqual(case['steps'][3]['expect']['not_reply'], r'\bverde\b')
+            self.assertEqual(case['steps'][4]['expect']['not_reply'], '[가-힣]')   # "why no Spanish?" switches
 
     def setUp(self):
         self.catalog, self.cases = languages.load_inputs()

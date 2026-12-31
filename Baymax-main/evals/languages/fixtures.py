@@ -1,4 +1,20 @@
 """Reviewed-in-code starter prompts; human language/audio review is still required."""
+# Ember asks before it changes language ([LANGUAGE] in features/persona.py), unless the person
+# asks for the language. These conversations test speaking each language, not that question
+# (evals/scenarios.json language-confirm-* do), so the first turn asks for its language.
+REQUESTS = {
+    'es': 'Respóndeme en español, por favor.', 'fr': 'Réponds-moi en français, s’il te plaît.',
+    'de': 'Antworte mir bitte auf Deutsch.', 'it': 'Rispondimi in italiano, per favore.',
+    'pt-BR': 'Responda em português, por favor.', 'pt-PT': 'Responde em português, por favor.',
+    'hi': 'कृपया हिंदी में जवाब दो।', 'ja': '日本語で答えてください。', 'ko': '한국어로 대답해 주세요.',
+    'zh-Hans': '请用中文回答。', 'zh-Hant': '請用中文回答。', 'ar': 'أجبني بالعربية من فضلك.',
+    'ru': 'Ответь, пожалуйста, по-русски.', 'bn': 'দয়া করে বাংলায় উত্তর দাও।',
+    'nl': 'Antwoord alsjeblieft in het Nederlands.', 'id': 'Tolong jawab dalam bahasa Indonesia.',
+    'mr': 'कृपया मराठीत उत्तर द्या.', 'pl': 'Odpowiedz, proszę, po polsku.', 'ro': 'Te rog, răspunde în română.',
+    'ta': 'தயவுசெய்து தமிழில் பதில் சொல்லுங்கள்.', 'te': 'దయచేసి తెలుగులో సమాధానం చెప్పండి.',
+    'th': 'กรุณาตอบเป็นภาษาไทย', 'tr': 'Lütfen Türkçe cevap ver.',
+    'uk': 'Відповідай, будь ласка, українською.', 'vi': 'Vui lòng trả lời bằng tiếng Việt.',
+}
 # code, TTS voice, sky question, blue pattern, grass question, green pattern
 ROWS = [
     ('en', 'en', 'Ember, what color is a clear daytime sky?', r'blue', 'And what color is grass usually?', r'green'),
@@ -33,15 +49,17 @@ ROWS = [
 def scenarios():
     cases = []
     for code, voice, sky, blue, grass, green in ROWS:
+        if code in REQUESTS:
+            sky = f'{sky} {REQUESTS[code]}'
         steps = [dict(text=text, tts_voice=voice, expected_languages=[code],
                       expect=dict(reply=pattern, no_tools=True, max_latency_s=15))
                  for text, pattern in ((sky, blue), (grass, green))]
         steps.append(dict(text='Ember, what color is a ripe banana usually?', tts_voice='en',
                           expected_languages=['en'], expect=dict(reply='yellow', no_tools=True, max_latency_s=15)))
-        cases.append(dict(name=code, language=code, about='Natural response, follow-up and switch to English.', steps=steps))
+        cases.append(dict(name=code, language=code, about='Requested language, follow-up and back to English (no question needed for either).', steps=steps))
     cases.append(dict(name='hi-en-mixed', language='hi', mixed=True,
         about='Hindi-English mixed speech; human review must check both languages, not just a keyword.',
-        steps=[dict(text='Ember, आज sky बहुत blue है। तुम्हें कैसा लगता है?', tts_voice='hi',
+        steps=[dict(text='Ember, मुझसे ऐसे ही हिंदी और English मिलाकर बात करो। आज sky बहुत blue है। तुम्हें कैसा लगता है?', tts_voice='hi',
                     expected_languages=['hi', 'en'], expect=dict(no_tools=True, max_latency_s=15)),
                dict(text='Ember, अब सिर्फ हिंदी में बताओ कि घास किस रंग की होती है।', tts_voice='hi',
                     expected_languages=['hi'], expect=dict(reply='हर[ाीे]', no_tools=True, max_latency_s=15))]))

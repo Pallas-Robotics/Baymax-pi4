@@ -13,7 +13,7 @@ from .everyday import tools as everyday
 from .family import tools as family
 from features import persona
 from features.person_recognition import people
-from features.conversational_ability import engage, latest_reply, session, voice_choice, volume
+from features.conversational_ability import engage, language_memory, latest_reply, session, voice_choice, volume
 from features.eyes import tools as eye_tools
 
 location = Location()
@@ -109,6 +109,7 @@ def extend_config(config):
     config = persona.apply(config)
     config = engage.apply(config)  # 'Ember disengage' / 'Ember engage'; not a toolkit feature.
     config = latest_reply.apply(config)  # Answer only the latest remark; not a toolkit feature.
+    config = language_memory.apply(config)
     config = session.extend_config(config)  # Compression + resumption; not a toolkit feature.
     config = eye_tools.extend_config(config)
     config = volume.extend_config(config)  # How loud Ember speaks; not a toolkit feature.
