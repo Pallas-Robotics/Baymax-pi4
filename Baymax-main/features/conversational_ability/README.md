@@ -59,6 +59,14 @@ This uses the existing Gemini Live audio/text input and reply stream: no local
 language classifier, extra capture stream, model change or separate provider
 request is added. The existing remote-processing data flow is unchanged.
 
+**Starting in last time's language** (`language_memory.py`): once two of Ember's replies in a row
+are in the same language, its name is saved in `ember_language.json` (BAYMAX_DATA_DIR), and the
+next session's instructions say to start in it instead of English. The language is judged on the
+robot from the script and common words of what Ember itself said; a mix, or a language it doesn't
+know, leaves the saved one alone, and one stray reply changes nothing. Only the language's name is
+stored. Off with `BAYMAX_REMEMBER_LANGUAGE=0`; delete the file to go back to English. Tests:
+`tests/test_language_memory.py`.
+
 It is enabled through the normal MVP persona, with no separate language toggle.
 An approved deployment/runtime restart picks up the prompt change. This guides
 reply generation; it does not fix transcription or verify pronunciation.

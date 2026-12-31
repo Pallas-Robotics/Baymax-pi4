@@ -1,5 +1,10 @@
 # MVP (unreleased)
 
+- Ember starts in the language it spoke last time instead of always in English. Once two of
+  its replies in a row are in the same language, that language's name (nothing that was said)
+  is saved on the robot, and the next session starts in it; it still follows anyone who speaks
+  another language. `BAYMAX_REMEMBER_LANGUAGE=0` turns it off
+  (`features/conversational_ability/language_memory.py`).
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s
