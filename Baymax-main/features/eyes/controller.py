@@ -8,7 +8,7 @@ import threading
 import time
 
 from .driver import open_leds
-from .patterns import EXPRESSIONS
+from .patterns import EXPRESSIONS, FACES
 
 LATTEPANDA_PORT = "/dev/serial/by-id/usb-Unknown_LattePanda_Leonardo-if00"
 ORANGE_PI_SPI = "/dev/spidev3.1"   # Orange Pi 4 Pro SPI3 CS1: DIN pin 19, CLK 23, CS 26
@@ -93,6 +93,7 @@ class Eyes:
         # Dimmed sleep eyes after this long without conversation (0 disables).
         self.sleep_after = sleep_after
         self.disengaged = False
+        self.wifi_setup = False
         self.last_activity = clock()
         # sensors(now, connected_at, ready_at) -> name of a lost sensor or None.
         self.sensors = sensors
@@ -166,6 +167,8 @@ class Eyes:
                 self.offline_since = self.clock()
             elif event == "network_ok":
                 self.offline_since = None
+            elif event in ("wifi_setup", "wifi_setup_done"):
+                self.wifi_setup = event == "wifi_setup"
             elif event == "disengaged":
                 self.disengaged = True
             elif event == "engaged":
@@ -202,7 +205,7 @@ class Eyes:
                         self.fall_until = 0
                     self.reply_complete = False
             elif event in ('calling_tool', 'network_lost', 'network_ok', 'mic_live', 'mic_stalled',
-                           'disengaged', 'engaged'):
+                           'disengaged', 'engaged', 'wifi_setup', 'wifi_setup_done'):
                 pass
             else:
                 self.responding = False
@@ -219,6 +222,8 @@ class Eyes:
                 return 'surprised'
             down = [t for t in (self.unready_since, self.offline_since) if t is not None]
             if down:
+                if self.wifi_setup:
+                    return 'wifi_setup'
                 timed_out = self.dead_after and now - min(down) > self.dead_after
                 return 'dead' if timed_out else 'confused'
             if self.lost_sensor(now):
@@ -281,7 +286,7 @@ class Eyes:
                 self.hold(0.75, True)
                 was_thinking = True
             elif mode != 'normal':
-                frames, seconds = EXPRESSIONS[mode]
+                frames, seconds = FACES[mode]
                 pair = frames[frame % len(frames)]
                 leds.draw_pair(*pair)
                 frame += 1
@@ -337,9 +342,9 @@ class Eyes:
             print(f"[EYES] Unavailable (conversation continues): {error}", flush=True)
         finally:
             try:
-                if leds is not None and self.final_face in EXPRESSIONS:
+                if leds is not None and self.final_face in FACES:
                     # The MAX7219s keep showing this after the process exits.
-                    leds.draw_pair(*EXPRESSIONS[self.final_face][0][0])
+                    leds.draw_pair(*FACES[self.final_face][0][0])
                 elif leds is not None:
                     for device in (0, 1):
                         leds.shutdown(device, True)
@@ -425,7 +430,8 @@ def eyes_session():
         monitor.eye_expression_handler = previous_expression
         detach_auto()
         if failed or eyes.exit_failed:
-            eyes.final_face = failure_face(eyes.connected_once)
+            waiting_for_wifi = network is not None and network.needs_setup()
+            eyes.final_face = 'wifi_setup' if waiting_for_wifi else failure_face(eyes.connected_once)
         elif eyes.connected_once:
             clear_failures()
         eyes.stop()

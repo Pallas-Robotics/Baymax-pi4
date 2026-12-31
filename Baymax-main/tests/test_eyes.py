@@ -396,6 +396,77 @@ class EyeTests(unittest.TestCase):
         watch.check()
         self.assertEqual(events, ['network_lost', 'network_ok'])  # A blip never reports.
 
+    def test_wifi_setup_is_reported_only_offline_with_the_hotspot_open(self):
+        from features.eyes.network import NetworkWatch
+        up, hotspot, events = [False], [False], []
+        def connect(address, timeout):
+            if not up[0]:
+                raise OSError('no route')
+            return Mock()
+        watch = NetworkWatch(events.append, connect=connect, clock=lambda: self.now, hotspot=lambda: hotspot[0])
+        watch.check()
+        self.assertEqual(events, [])  # Offline without the hotspot: the spinner, as before.
+        hotspot[0] = True
+        watch.check()
+        watch.check()
+        self.assertEqual(events, ['wifi_setup'])  # At once, and only once.
+        self.assertTrue(watch.needs_setup())
+        up[0] = True
+        watch.check()
+        self.assertEqual(events, ['wifi_setup', 'wifi_setup_done'])  # The hotspot stays open for a while.
+        self.assertFalse(watch.needs_setup())
+        up[0], hotspot[0] = False, False
+        watch.check()
+        self.assertEqual(events, ['wifi_setup', 'wifi_setup_done'])
+
+    def test_setup_hotspot_is_found_by_its_address(self):
+        from features.eyes.network import setup_hotspot_open
+        self.assertTrue(setup_hotspot_open('127.0.0.1'))
+        self.assertFalse(setup_hotspot_open('203.0.113.7'))
+
+    def test_wifi_sign_replaces_the_spinner_and_x_while_ember_is_down(self):
+        eyes = Eyes(clock=lambda: self.now, booting=True, dead_after=120)
+        eyes.event('wifi_setup')
+        self.assertEqual(eyes.mode(), 'wifi_setup')
+        self.now = 500
+        self.assertEqual(eyes.mode(), 'wifi_setup')  # Never "unplug and replug".
+        eyes.event('fall_alert')
+        self.assertEqual(eyes.mode(), 'surprised')
+        self.now = 600
+        eyes.event('wifi_setup_done')
+        self.assertEqual(eyes.mode(), 'dead')
+        eyes.event('wifi_setup')
+        eyes.event('listening')
+        self.assertEqual(eyes.mode(), 'normal')  # Connected: the conversation's eyes.
+
+    def test_wifi_sign_is_animated_and_not_something_gemini_can_choose(self):
+        from features.eyes.patterns import FACES, WIFI
+        from features.eyes.tools import DECLARATION
+        frames, seconds = FACES['wifi_setup']
+        self.assertEqual(frames[0], (WIFI, WIFI))  # The still picture left after Ember exits.
+        self.assertGreaterEqual(len(set(frames)), 3)
+        self.assertGreater(seconds, 0.2)
+        for left, right in frames:
+            self.assertEqual((len(left), len(right)), (8, 8))
+            self.assertTrue(all(0 <= row <= 255 and f'{row:08b}' == f'{row:08b}'[::-1] for row in left))
+        self.assertNotIn('wifi_setup', EXPRESSIONS)
+        self.assertNotIn('wifi_setup', DECLARATION['parameters']['properties']['expression']['enum'])
+        self.assertFalse(Eyes().express('wifi_setup'))
+
+    def test_a_start_that_fails_for_lack_of_wifi_leaves_the_wifi_sign_and_is_not_counted(self):
+        from features.eyes import controller, network
+        for needed, expected in ((True, 'wifi_setup'), (False, 'dead')):
+            fake = Mock(exit_failed=True, connected_once=False, final_face=None)
+            with patch.dict('os.environ', {'BAYMAX_EYES_ENABLED': '1', 'BAYMAX_EYES_NETWORK_WATCH': '1'}), \
+                    patch.object(controller, 'Eyes', return_value=fake), \
+                    patch.object(network, 'NetworkWatch') as watch, \
+                    patch.object(controller, 'failure_face', return_value='dead') as count:
+                watch.return_value.needs_setup.return_value = needed
+                with eyes_session():
+                    pass
+            self.assertEqual(fake.final_face, expected)
+            self.assertEqual(count.called, not needed)
+
     def test_offline_shows_confused_then_x_and_clears_without_a_reconnect(self):
         eyes = Eyes(clock=lambda: self.now, dead_after=120)
         eyes.event('listening')
