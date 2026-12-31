@@ -5,7 +5,7 @@ home was greeted in English after each restart. Ember's own replies show which l
 home speaks: once two replies in a row are in the same one, its name is saved on the robot
 (ember_language.json in BAYMAX_DATA_DIR), and the next session's instructions say to start
 in it. One reply isn't enough, so a single answer to misheard noise changes nothing.
-When someone speaks another language Ember still follows them, as before.
+Someone who speaks another language is asked first, as [LANGUAGE] says.
 
 - Input: Ember's played replies, from runtime_monitor's transcript listeners. A reply that
   was held back never gets there.
@@ -32,8 +32,8 @@ INSTRUCTION = """
 [LANGUAGE LAST TIME]
 The people here last spoke {language} with you. Start in {language}, not English: your
 greeting, reminders and anything else you say first are in {language}, also when the message
-asking for it is in English. This replaces "English at the start" in [LANGUAGE]; everything
-else there still holds, so when someone speaks to you in another language, use theirs.
+asking for it is in English. This replaces "every conversation starts in English" in [LANGUAGE];
+{language} is already agreed, so never ask about it, and everything else there still holds.
 """
 REPLIES_IN_A_ROW = 2
 JUDGED_CHARACTERS = 400

@@ -1,10 +1,28 @@
 # MVP (unreleased)
 
+- Misheard words no longer change Ember's language. On ember-004 (2026-12-31) a Japanese
+  conversation went to English after a stray "Thank you." and on to Spanish after "¿Qué".
+  A few words, a number or a sound in another language, English included, are now answered
+  in the language being spoken; only a whole sentence brings the question about switching,
+  asked in the current language. Replayed on gemini-3.8-live, typed and with a Japanese voice.
 - Ember starts in the language it spoke last time instead of always in English. Once two of
   its replies in a row are in the same language, that language's name (nothing that was said)
   is saved on the robot, and the next session starts in it; it still follows anyone who speaks
   another language. `BAYMAX_REMEMBER_LANGUAGE=0` turns it off
   (`features/conversational_ability/language_memory.py`).
+- Ember asks before it changes language (`[LANGUAGE]` in `features/persona.py`; needs
+  software-lead approval, it changes the conversation prompt). Hearing another language, it
+  no longer answers in it at once: it asks one short question in the language it has been
+  speaking ("It sounds like you're speaking Spanish. Would you like me to switch to
+  Spanish?") and switches after a yes, or when the person simply keeps speaking that
+  language, starting with the answer to what they had asked. No question for an explicit
+  request ("Answer in Korean"), for English, for a language already agreed in the
+  conversation, or one a memory says the person prefers. A lone word or sound in another
+  language is not asked about. Before, Ember switched on the very next reply and was told
+  not to ask; on Gemini 3.8 it then answered background talk and misheard noise in Spanish,
+  Korean and Portuguese (ember-001, 2026-11-30). The live language scenarios and the
+  27-language conversations (which now ask for their language in the first turn) follow
+  the new rule.
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s

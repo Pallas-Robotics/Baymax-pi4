@@ -89,9 +89,9 @@ class ConfigTests(unittest.TestCase):
         source = live_eval.CORE.read_text(encoding="utf-8")
         self.assertIn(f'MODEL = "{model}"', source)
         self.assertIn(persona.PERSONA, config["system_instruction"])
-        # Replies follow the person's language: the instruction reaches Gemini, and no
-        # fixed speech language overrides the native-audio model's own detection.
-        self.assertIn("[LANGUAGE]\nAlways reply in the language the person is speaking to you.",
+        # Replies follow the person's language once they agree to it: the instruction reaches
+        # Gemini, and no fixed speech language overrides the native-audio model's own detection.
+        self.assertIn("[LANGUAGE]\nSpeak the language of the conversation: every conversation starts in English,",
                       config["system_instruction"])
         self.assertNotIn("language_code", config.get("speech_config", {}))
         # Nor a transcription language: Hindi is transcribed as Hindi, which the address
