@@ -24,6 +24,8 @@ SLEEP_BRIGHTNESS = 1  # Sleep eyes are dimmer.
 BLINK_GAP_S = (2.5, 5.0)     # seconds between blink chances (was 0.7-1.4: too busy)
 BLINK_CLOSED_S = 0.12        # eyes held shut per blink (was 0.015: a flicker, not a blink)
 DOUBLE_BLINK_GAP_S = 0.15    # open between the two blinks of a rare double blink
+THINKING_AFTER_S = 2.0
+THINKING_MAX_S = 20.0
 # Anything that means a conversation is happening resets the sleep timer; the
 # last of Ember's audio leaving the speaker too, so the quiet time counts from
 # when Ember actually stops talking, not from Gemini's last packet.
@@ -110,6 +112,7 @@ class Eyes:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.waiting_since = None
+        self.first_waited = None
         self.responding = False
         self.thread = None
         self.expression = 'normal'
@@ -213,6 +216,10 @@ class Eyes:
                 self.expression = 'normal'
                 self.fall_until = 0
                 self.reply_complete = False
+            if self.waiting_since is None:
+                self.first_waited = None
+            elif self.first_waited is None:
+                self.first_waited = self.clock()
         self.wake.set()
 
     def mode(self):
@@ -232,7 +239,7 @@ class Eyes:
                 return 'sleep'
             if self.sleep_after and self.connected_once and now - self.last_activity > self.sleep_after:
                 return 'sleep'
-            if self.waiting_since is not None and now - self.waiting_since > 2.0:
+            if self._waiting_long(now):
                 return 'thinking'
             return self.expression if now < self.expression_until else 'normal'
 
@@ -250,9 +257,15 @@ class Eyes:
                   flush=True)
         return lost
 
+    def _waiting_long(self, now):
+        """Thinking eyes: a reply is taking more than THINKING_AFTER_S, but not for ever when
+        none comes (THINKING_MAX_S from the first words). Called under self.lock."""
+        return (self.waiting_since is not None and now - self.waiting_since > THINKING_AFTER_S
+                and now - self.first_waited <= THINKING_MAX_S)
+
     def thinking(self):
         with self.lock:
-            return self.waiting_since is not None and self.clock() - self.waiting_since > 2.0
+            return self._waiting_long(self.clock())
 
     def hold(self, seconds, thinking):
         end = self.clock() + seconds

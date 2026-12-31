@@ -1,8 +1,9 @@
-"""Optional strict local reply gate; disabled by default in the v10 runtime.
+"""Plays a reply only when the person was talking to Ember; on by default in the v10 runtime.
 
-Set BAYMAX_ADDRESS_GATE=1 to opt in. By default the existing Gemini session's
-proactive audio and instructions decide when to speak, without this transcript
-name/timeout veto or an extra classifier request.
+Without Ember's name, `judge` (addressed.py) reads the last few turns and decides, just
+before the reply would play (`settle`, awaited by the receive loop). When it can't answer
+in time, the rules below decide, with at most JUDGE_DOWN_FOLLOW_UP_S for the second one.
+BAYMAX_ADDRESS_GATE=0 plays every reply.
 
 Proactive audio and the [WHEN TO SPEAK] prompt only ask Gemini to stay quiet;
 it still answers noise and people talking among themselves. This gate decides
@@ -10,7 +11,7 @@ on the robot, from Gemini's own input transcription, whether a reply is played:
 
 - the person said Ember's name (or a usual mishearing such as "Amber"; Hindi
   transcribed in Devanagari or Urdu script counts too: एम्बर, एंबर, अम्बर ...,
-  ایمبر, امبر), or
+  ایمبر, امبر; Japanese: エンバー, アンバー, えんばー; Korean: 엠버, 앰버), or
 - they spoke within BAYMAX_FOLLOW_UP_SECONDS (default 20) of Ember finishing
   speaking, so they are still in a conversation with it, or
 - the reply answers one of Ember's own messages ([FALL ALERT], [REMINDER],
@@ -68,6 +69,7 @@ CARRY_S = 10
 # `unheard` is asked about the microphone from this long before Gemini's first words of
 # a turn: speech, then Gemini's transcription of it, are never this far apart.
 LISTEN_BACK_S = 15
+JUDGE_DOWN_FOLLOW_UP_S = 8.0
 NAMES = r"(?:ember|embers|amber|ambers|emba|embar|emmer|emperor|ember's|amber's)"
 NAME = re.compile(rf"\b{NAMES}\b")
 WHOLE_NAME = re.compile(rf"{NAMES}")
@@ -86,6 +88,8 @@ WHOLE_HINDI_NAME = re.compile(HINDI_NAMES)
 # \b works here, also before the ، and ۔ that follow the name; a longer word that starts
 # with the letters (امبرین, Ambreen) does not match. Arabic's own yeh (ي) is accepted too.
 URDU_NAME = re.compile(r"\b(?:ا[یي]مبر|امبر)\b")
+JAPANESE_NAME = re.compile(r"(?:エ\s*[ンム]\s*[バパ]\s*[ーァ]|アンバー|えんばー)(?![ァ-ヶ])")
+KOREAN_NAME = re.compile(r"(?:엠버|앰버)")
 NOISE = re.compile(r"<[^>]*>")
 
 
@@ -101,7 +105,7 @@ def names_ember(text):
     # ("A mber", "E mperor" on ember-002), so two neighbouring pieces that
     # together make the name count too; "a member" or "the member" do not.
     text = text.lower()
-    if NAME.search(text) or HINDI_NAME.search(text) or URDU_NAME.search(text):
+    if any(name.search(text) for name in (NAME, HINDI_NAME, URDU_NAME, JAPANESE_NAME, KOREAN_NAME)):
         return True
     words = re.findall(r"[a-z']+", text)
     if any(WHOLE_NAME.fullmatch(a + b) for a, b in zip(words, words[1:])):
@@ -116,8 +120,11 @@ def is_speech(text):
 
 class AddressGate:
     def __init__(self, enabled=True, follow_up=None, clock=time.monotonic, log=print, side=None,
-                 unheard=None):
+                 unheard=None, judge=None):
         self.enabled = enabled
+        self.judge = judge        # addressed.Judge, or None: only the rules decide
+        self._verdict = None      # what it said about the speech in _heard
+        self._judged = False      # it has been asked about that speech
         self.side = side or (lambda: False)  # () -> people are talking to each other now
         # (since) -> the robot's own microphone evidently picked up no speech since then
         # (True, or a few words on what it did pick up, for the log)
@@ -153,8 +160,35 @@ class AddressGate:
                 if self._turn_at is None:
                     self._turn_at = self.clock()
                 self._heard_last = self.clock()
+                self._verdict, self._judged = None, False
             self._heard.append(text)
+            if self.judge is not None:
+                self.judge.said("user", NOISE.sub(" ", text))
             return self._release()
+
+    def holding(self):
+        with self._lock:
+            return bool(self._held)
+
+    async def settle(self):
+        """Before a reply or tool call is handled: let the judge decide whether the person
+        meant Ember, when nothing else has. Runs what was held if they did."""
+        with self._lock:
+            self._expire_carried()
+            ask = (self.enabled and self.judge is not None and not self._judged and self._decision is None
+                   and is_speech("".join(self._heard)) and not names_ember("".join(self._heard))
+                   and not (self._prompt_waiting() and not self._held) and not self._nobody_spoke())
+            speech = self._heard_last
+        if not ask:
+            return
+        answer = await self.judge.to_ember()
+        with self._lock:
+            if self._heard_last != speech:
+                return
+            self._judged, self._verdict = True, answer
+            ready = self._release()
+        for held in ready:
+            held()
 
     def prompted(self):
         """Ember's own systems are sending Gemini a message; the next reply answers it."""
@@ -201,6 +235,7 @@ class AddressGate:
     def _clear_heard(self):
         self._heard, self._heard_at, self._heard_last, self._carried = [], None, None, False
         self._turn_from = 0
+        self._verdict, self._judged = None, False
 
     def _expire_carried(self):
         # Caller holds the lock. Speech kept from a turn with no reply lapses after CARRY_S.
@@ -211,6 +246,8 @@ class AddressGate:
         # Caller holds the lock. Held actions to run if an undecided reply is now allowed.
         if self._decision is None and self._held and self._addressed(prompt=False):
             self._decision = True
+            if self._held_text and self.judge is not None:
+                self.judge.said("ember", "".join(self._held_text))
             held, self._held, self._held_text = self._held, [], []
             return held
         return []
@@ -255,12 +292,15 @@ class AddressGate:
         heard = "".join(self._heard)
         if names_ember(heard):
             return True
+        if self.enabled and self._verdict is not None:
+            return self._verdict
         if side:
             return False             # people talking to each other: only the name
         if not is_speech(heard) or self._spoke_until is None:
             return False
         started = self._heard_at if self._heard_at is not None else self.clock()
-        return started - self._spoke_until <= self.follow_up
+        follow_up = self.follow_up if self.judge is None else min(self.follow_up, JUDGE_DOWN_FOLLOW_UP_S)
+        return started - self._spoke_until <= follow_up
 
     def reply(self, action, text=None):
         """Run `action` now if this reply may be heard, else hold it. Returns True if run."""
@@ -272,6 +312,9 @@ class AddressGate:
                 if self._answers_prompt:
                     self._reply_started = self.clock()
             if self._decision is True:
+                spoken = "".join(self._held_text) + (text or "")
+                if spoken and self.judge is not None:
+                    self.judge.said("ember", spoken)
                 ready, self._held, self._held_text = self._held + [action], [], []
             else:
                 self._held.append(action)

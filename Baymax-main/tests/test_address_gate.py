@@ -150,16 +150,17 @@ class UnheardTests(unittest.TestCase):
 
 
 class AddressGateTests(unittest.TestCase):
-    def test_runtime_default_allows_direct_requests_after_a_long_pause(self):
+    def test_runtime_holds_replies_unless_the_setting_turns_it_off(self):
         # Evaluate the actual runtime binding without importing devices or providers.
         tree = ast.parse(CORE.read_text(encoding='utf-8'))
         binding = next(n for n in tree.body if isinstance(n, ast.Assign)
                        and any(isinstance(t, ast.Name) and t.id == '_address_gate' for t in n.targets))
         clock, log = Clock(), Mock()
-        for setting, only_addressed, expected_enabled in [(None, True, False), ('0', True, False),
+        for setting, only_addressed, expected_enabled in [(None, True, True), ('0', True, False),
                                                          ('1', True, True), ('1', False, False)]:
             namespace = {'os': os, 'ONLY_WHEN_ADDRESSED': only_addressed, '_nobody_spoke_since': lambda since: False,
-                         'AddressGate': lambda **kw: AddressGate(clock=clock, log=log, **kw)}
+                         'AddressGate': lambda **kw: AddressGate(clock=clock, log=log, **kw),
+                         'addressed': SimpleNamespace(enabled=lambda: False)}
             with self.subTest(setting=setting, only_addressed=only_addressed), patch.dict(os.environ, {}, clear=True):
                 if setting is not None:
                     os.environ['BAYMAX_ADDRESS_GATE'] = setting

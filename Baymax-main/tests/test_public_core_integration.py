@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from features.conversational_ability.stuck_reply import StuckReply
 from features.toolkits import experimental
 
 CORE = Path(__file__).resolve().parents[1] / "realtime_gemini_10.py"
@@ -19,6 +20,9 @@ def load_function(name, namespace):
     node = next(n for n in tree.body
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name)
     module = ast.Module(body=[node], type_ignores=[])
+    if name in ("receive_audio", "between_turns", "_abandon_reply"):
+        for missing, value in (("_stuck_reply", StuckReply()), ("_tool_calls_running", 0), ("_last_loud_mic_ts", 0.0)):
+            namespace.setdefault(missing, value)
     exec(compile(module, str(CORE), "exec"), namespace)
     return namespace[name]
 
@@ -58,7 +62,7 @@ class CoreIntegrationTests(unittest.TestCase):
             "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None),
             "monitor": SimpleNamespace(timing=Mock()),
             "public_toolkit": SimpleNamespace(handle_tool_call=handler),
-            "_address_gate": SimpleNamespace(tool_call=lambda: None), "_tool_calls_running": 0,
+            "_address_gate": SimpleNamespace(tool_call=lambda: None, settle=AsyncMock()), "_tool_calls_running": 0,
             "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None)}
         receive = load_function("receive_audio", namespace)
         session = Session()

@@ -67,6 +67,7 @@ from fall_detection.detector import FallDetector
 import device_config
 from features import persona
 from features.conversational_ability import voice_choice
+from features.conversational_ability.stuck_reply import StuckReply
 # MVP (#15) toolkits: location/weather, everyday tasks, audiobooks, eyes, public tools.
 from features.toolkits import gemini_tools as public_toolkit
 from features.toolkits.proactive import proactive as _proactive  # startup greeting waits for video
@@ -481,6 +482,7 @@ if ONLY_WHEN_ADDRESSED:
 # Optional strict transcript gate. Off by default: its name/20 s rule drops
 # direct questions after an ordinary pause. Gemini still judges conversational intent.
 from features.conversational_ability.addressing import AddressGate, LISTEN_BACK_S
+from features.conversational_ability import addressed
 # A newer reply replaces what is still queued of an older one (BAYMAX_LATEST_REPLY_ONLY=0 keeps both).
 from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
@@ -512,7 +514,8 @@ def _nobody_spoke_since(since):
 
 # People recognition also holds replies while people talk to each other (conversation.py),
 # and replies to words nobody said (Gemini 3 answering room noise, _nobody_spoke_since).
-_address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "0") == "1",
+_address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "1") != "0",
+                            judge=addressed.Judge() if addressed.enabled() else None,
                             side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation(),
                             unheard=_nobody_spoke_since)
 
@@ -991,6 +994,7 @@ def _abandon_reply():
     The next connection owes nobody a reply: it never heard them."""
     global _gemini_speaking, _reply_owed_since
     _reply_owed_since = None
+    _stuck_reply.new_connection()
     with _playback_lock:
         audio_cut_off = bool(_playback_buffer)
     _flush_playback()
@@ -2051,6 +2055,7 @@ _reply_audible_until = 0.0    # time.monotonic() when the reply audio queued so 
 REPLY_OWED_MAX_S = 15.0       # stop waiting for a reply after this (e.g. it was only noise)
 _reply_owed_since = None      # time.monotonic() Gemini last heard something it should answer
 _tool_calls_running = 0       # tool calls in progress: their reply is owed however long they take
+_stuck_reply = StuckReply()
 
 
 def _between_turns(now):
@@ -2093,7 +2098,8 @@ def _handover_due(now):
 
 
 async def between_turns(session):
-    """At quiet moments between turns (_between_turns):
+    """Leaves a session that stopped answering (stuck_reply.py), and at quiet moments
+    between turns (_between_turns):
     - after a GoAway, ends this connection (_SessionHandover) so run() reconnects with
       the newest resume handle, before Gemini cuts it off mid-sentence (_handover_due);
     - looks up memories for the person's latest turn, from all its words, once its reply
@@ -2108,6 +2114,12 @@ async def between_turns(session):
     while True:
         await asyncio.sleep(BETWEEN_TURNS_POLL_S)
         now = time.monotonic()
+        if _tool_calls_running == 0 and _stuck_reply.due(now, now - _last_loud_mic_ts):
+            from features.conversational_ability.session import forget
+            forget()
+            print(f"[SESSION] Gemini heard people but gave no answer for {_stuck_reply.give_up(now):.0f} s; "
+                  "starting a fresh session, which gets the recent conversation.", flush=True)
+            raise _SessionHandover()
         # Opt-in (MEMORY_NOTES_ENABLED); never on Gemini 3 until checked live.
         notes = MEMORY_NOTES_ENABLED and live_models.takes_quiet_notes()
         lookup_due = notes and _user_turn is not _looked_up and _memory_embedder is not None
@@ -2360,6 +2372,8 @@ async def receive_audio(session):
                         _go_away_at = time.monotonic()  # between_turns() moves on at a quiet moment
                 if response.tool_call:
                     _reply_owed_since = time.monotonic()  # Gemini answers once it has the result
+                    _stuck_reply.answered()
+                    await _address_gate.settle()
                     _address_gate.tool_call()
                     _latest_reply.tool_call()
                     _tool_calls_running += 1
@@ -2388,6 +2402,7 @@ async def receive_audio(session):
                     _reply_audio_started = False
                     _user_turn_open = False
                     _reply_owed_since = time.monotonic()  # talked over: Gemini answers them now
+                    _stuck_reply.answered()
 
                 # ── Input transcription (what the USER said) ──
                 if server_content.input_transcription:
@@ -2403,11 +2418,14 @@ async def receive_audio(session):
                         user_said.add(text)
                         for held in _address_gate.heard(text):
                             held()  # a held reply turned out to be meant for Ember
+                        if _address_gate.holding():
+                            await _address_gate.settle()
 
                         # Feed the idle timer: the user was just heard.
                         with _initiation_ts_lock:
                             _last_user_speech_ts = time.monotonic()
                         _reply_owed_since = time.monotonic()
+                        _stuck_reply.heard(_reply_owed_since)
 
                         # The last words heard, for the opener's memory hint (initiation)
                         with _recent_user_words_lock:
@@ -2427,6 +2445,9 @@ async def receive_audio(session):
 
                 if server_content.interrupted:
                     continue  # Audio/text on this cancellation message belongs to the cancelled reply.
+
+                if server_content.output_transcription or server_content.model_turn:
+                    await _address_gate.settle()
 
                 # ── Output transcription (what GEMINI said) ──
                 if server_content.output_transcription:
@@ -2456,6 +2477,7 @@ async def receive_audio(session):
                                 "audio/pcm"
                             )
                         ):
+                            _stuck_reply.answered()
                             timing_id = monitor.timing.received_audio(at=received_at)
                             def play_reply_audio(data=part.inline_data.data, new_turn=not _reply_audio_started,
                                                  timing_id=timing_id):
@@ -2518,6 +2540,7 @@ async def receive_audio(session):
                     _reply_audio_started = False
                     _user_turn_open = False
                     _reply_owed_since = None
+                    _stuck_reply.answered()
                     _turn_done_at = time.monotonic()
 
         except asyncio.CancelledError:
@@ -2930,6 +2953,8 @@ async def run():
     client = genai.Client(
         api_key=API_KEY, http_options={"api_version": "v1alpha"}
     )
+    if _address_gate.judge is not None:
+        _address_gate.judge.client = client
     quick_failures = 0  # connections in a row that ended within QUICK_SESSION_S
     while True:
         started, set_up = time.monotonic(), False

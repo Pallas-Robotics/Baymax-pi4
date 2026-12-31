@@ -15,6 +15,7 @@ from features.conversational_ability.addressing import AddressGate
 from features.conversational_ability.latest_reply import LatestReply
 from test_address_gate import content
 from test_public_core_integration import load_function
+from features.conversational_ability.stuck_reply import StuckReply
 
 
 class Clock:
@@ -185,7 +186,7 @@ class V10LatestReplyTests(unittest.TestCase):
             # The Orange Pi line's receive loop: transcript log, playback lock, between-turns state.
             "_transcript_add": Mock(), "_playback_lock": threading.Lock(), "_last_loud_mic_ts": 0.0,
             "_user_turn": None, "_user_turn_words": [], "_looked_up": None, "_recalled": None,
-            "_memories_given": set(), "_reply_owed_since": None, "_tool_calls_running": 0,
+            "_memories_given": set(), "_reply_owed_since": None, "_tool_calls_running": 0, "_stuck_reply": StuckReply(),
             "_go_away_at": None, "_turn_done_at": 0.0, "_reply_audible_until": 0.0,
             "MEMORY_NOTES_ENABLED": False, "REPLY_OWED_MAX_S": 15.0,
             "person_recognition": SimpleNamespace(enabled=lambda: False, identity_memory=lambda text: False),
