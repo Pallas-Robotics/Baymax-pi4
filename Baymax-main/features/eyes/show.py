@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from features.eyes.controller import BRIGHTNESS, PORT  # noqa: E402
 from features.eyes.driver import open_leds  # noqa: E402
-from features.eyes.patterns import EXPRESSIONS  # noqa: E402
+from features.eyes.patterns import FACES  # noqa: E402
 
 
 def crashed(env):
@@ -29,7 +29,7 @@ def show(face, port, board_factory=None):
         for device in (0, 1):
             leds.set_intensity(device, BRIGHTNESS)
             leds.shutdown(device, False)
-        leds.draw_pair(*EXPRESSIONS[face][0][0])  # The MAX7219s keep it after exit.
+        leds.draw_pair(*FACES[face][0][0])  # The MAX7219s keep it after exit.
     finally:
         close()
 
@@ -53,10 +53,10 @@ def main(argv=None, env=None, board_factory=None):
         if not crashed(env):
             return 0
         face = "dead"
-    elif len(argv) == 1 and argv[0] in EXPRESSIONS:
+    elif len(argv) == 1 and argv[0] in FACES:
         face = argv[0]
     else:
-        print("Usage: show.py --after-exit | " + " | ".join(EXPRESSIONS), file=sys.stderr)
+        print("Usage: show.py --after-exit | " + " | ".join(FACES), file=sys.stderr)
         return 2
     try:
         show(face, env.get("BAYMAX_EYES_PORT") or PORT, board_factory)

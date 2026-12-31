@@ -38,6 +38,16 @@ the desktop/Debian x86_64 requirements profile.
   audio) shows confused 6-9 s after the route to Gemini is lost instead of
   waiting 20-60 s for the Live connection to fail; `BAYMAX_EYES_NETWORK_WATCH=0`
   disables it.
+- A Wi-Fi sign that builds up arc by arc (0.45 s a step) means "join my Wi-Fi": Ember's own
+  `Ember-Setup-...` hotspot is open and Gemini can't be reached, so someone has to join it from
+  a phone and pick the home Wi-Fi. It replaces the spinner and the X, which would wrongly say
+  "wait" or "unplug and replug". `network.py` finds the hotspot by its address, 192.168.4.1,
+  which every version of it puts on the robot: no root, no message to the hotspot service and
+  no new SD card needed. It ends as soon as Gemini can be reached, though the hotspot stays
+  open for a while. A start that fails for lack of Wi-Fi leaves the sign on and doesn't count
+  toward X. It is a status, not an expression: Gemini can't choose it. Fall alerts override
+  it. Off with `BAYMAX_EYES_NETWORK_WATCH=0`. Preview: `show.py wifi_setup`. It can't show on
+  a new card until Ember is installed, which needs internet once.
 - Sleep eyes also show for as long as Ember is disengaged ("Ember disengage" until
   "Ember engage"; see conversational_ability/README.md).
 - Sleep eyes, dimmed from brightness 2 to 1, after `BAYMAX_EYES_SLEEP_AFTER_S`

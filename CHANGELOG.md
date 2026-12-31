@@ -1,5 +1,9 @@
 # MVP (unreleased)
 
+- The LED eyes show a Wi-Fi sign while Ember's setup hotspot is open and there is no
+  internet, instead of the confused spinner and then X ("unplug and replug"), which don't
+  help there. Works with the hotspot already on existing robots. Tested offline only; the
+  look on real LED matrices needs a robot check.
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s

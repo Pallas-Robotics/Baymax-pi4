@@ -12,6 +12,9 @@ SLEEP_1 = (0, 2, 0, 0, 0, 0, 126, 0)
 SLEEP_2 = (0, 0, 8, 0, 0, 0, 126, 0)
 SLEEP_3 = (0, 0, 0, 0, 32, 0, 126, 0)
 DEAD = (0, 66, 36, 24, 24, 36, 66, 0)
+WIFI_DOT = (0, 0, 0, 0, 0, 24, 24, 0)
+WIFI_ONE_ARC = (0, 0, 24, 36, 0, 24, 24, 0)
+WIFI = (60, 66, 153, 36, 0, 24, 24, 0)
 
 # Paired frames, seconds per frame; left device 1, right device 0.
 EXPRESSIONS = {
@@ -26,3 +29,8 @@ EXPRESSIONS = {
                     (SLEEP_BASE, SLEEP_3, SLEEP_2, SLEEP_1, SLEEP_BASE)), 0.25),
     'dead': (((DEAD, DEAD),), 2.5),
 }
+
+STATUS_FACES = {
+    'wifi_setup': (tuple((frame, frame) for frame in (WIFI, WIFI_DOT, WIFI_ONE_ARC, WIFI)), 0.45),
+}
+FACES = {**EXPRESSIONS, **STATUS_FACES}
