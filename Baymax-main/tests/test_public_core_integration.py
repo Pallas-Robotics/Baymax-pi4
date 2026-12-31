@@ -62,7 +62,7 @@ class CoreIntegrationTests(unittest.TestCase):
             "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None),
             "monitor": SimpleNamespace(timing=Mock()),
             "public_toolkit": SimpleNamespace(handle_tool_call=handler),
-            "_address_gate": SimpleNamespace(tool_call=lambda: None), "_tool_calls_running": 0,
+            "_address_gate": SimpleNamespace(tool_call=lambda: None, settle=AsyncMock()), "_tool_calls_running": 0,
             "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None)}
         receive = load_function("receive_audio", namespace)
         session = Session()

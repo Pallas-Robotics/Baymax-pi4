@@ -13,7 +13,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 import uuid
 
 from features.conversational_ability import live_models
@@ -578,7 +578,7 @@ class TeardownTests(unittest.TestCase):
               "_startup_files_noted": True,
               "genai": SimpleNamespace(Client=lambda **kw: client), "API_KEY": "k",
               "_live_models": live_models.ModelChoice(["m"]),  # run()'s Gemini Live model
-              "_build_config": dict, "_boot_status": Mock(), "_address_gate": SimpleNamespace(watch=lambda s: s),
+              "_build_config": dict, "_boot_status": Mock(), "_address_gate": SimpleNamespace(watch=lambda s: s, judge=None),
               "_memory_embedder": None, "MEMORY_RETRIEVAL_ENABLED": False, "FALL_DETECTION_ENABLED": False,
               "POSE_TRACKING_ENABLED": True, "IDLE_THRESHOLD_SECONDS": 60.0, "F_MIDPOINT": 30.0,
               # run() reads it (opi4-demo); missing, its reconnect loop would swallow the
@@ -859,7 +859,8 @@ class ReceiveLoopTests(unittest.TestCase):
                     raise asyncio.CancelledError()
                 return stream()
         ns = {"asyncio": asyncio, "time": time, "_transcript_add": lambda *a: added.append(a),
-              "_address_gate": SimpleNamespace(heard=lambda text: [], reply=lambda show, *a: show()),
+              "_address_gate": SimpleNamespace(heard=lambda text: [], reply=lambda show, *a: show(),
+                                               holding=lambda: False, settle=AsyncMock()),
               "monitor": SimpleNamespace(emit=Mock(), transcribe=Mock(), timing=Mock()),
               "_TurnTranscript": lambda *a: SimpleNamespace(add=Mock(), flush=Mock()),
               "_initiation_ts_lock": threading.Lock(), "_recent_user_words_lock": threading.Lock(),

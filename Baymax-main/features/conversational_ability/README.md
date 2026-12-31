@@ -337,21 +337,27 @@ the evidence but is not treated as proof by itself. The old silence/face-presenc
 random initiation is off by default; `BAYMAX_RANDOM_INITIATION=1` restores it for
 demo testing. No extra classification call, capture or local gaze model.
 
-The strict local transcript gate is now **off by default**. It suppressed two
-"Tell me about yourself" requests after the user paused longer than 20 seconds.
-Set `BAYMAX_ADDRESS_GATE=1` to opt in; `0` (default) lets generated replies play.
-This trades deterministic name gating for model judgment: Gemini may still
-misjudge background speech or noise. Mixed conversations need live verification.
+The reply gate is **on by default**: Ember answers only what was said to it. When a reply is
+ready and nobody said Ember's name, a small Gemini model (`addressed.py`) reads the last ten turns
+and decides whether the latest remark was meant for Ember: an answer to its question, a follow-up,
+a request only a robot could be asked, or a call for help. People talking to each other, about
+Ember, on the phone or on TV don't count. Facing Ember is not required. This sends those turns as
+text to Google with the conversation's own key; nothing is stored. It adds about half a second to
+replies that need it, at most 1.5 s. `BAYMAX_ADDRESS_GATE=0` plays every reply;
+`BAYMAX_ADDRESS_JUDGE=0` keeps only the rules below. Check it on written conversations with
+`evals/addressed_eval.py`.
 
-When the optional strict gate is enabled, a reply plays only if:
+A reply plays without asking the model, and when it can't answer the rules alone decide, if:
 
 - the person said "Ember" (or a usual mishearing: Amber, Emba, Embar, Emmer,
   Emperor; also split by transcription as "A mber" or "E mperor"; Hindi in
   Devanagari: एम्बर, एंबर, एमबर, ऐम्बर, अम्बर, अंबर, also split as "एम् बर"; Hindi in
-  Urdu script, as Gemini often writes it: ایمبر, امبر).
+  Urdu script, as Gemini often writes it: ایمبر, امبر; Japanese: エンバー, アンバー, えんばー;
+  Korean: 엠버, 앰버).
   अंबर (امبر) is also the Hindi word for sky, so it can occasionally let an overheard
   reply through, as "amber" can in English, or
-- they started speaking within `BAYMAX_FOLLOW_UP_SECONDS` (default 20) of Ember's
+- (only when the model can't answer) they started speaking within `BAYMAX_FOLLOW_UP_SECONDS`
+  (default 20; at most 8 with the model turned on) of Ember's
   last played reply ending, counting audio still buffered; noise tags such as
   `<noise>` are not speech, or
 - it answers one of Ember's own messages: any `send_client_content` with
@@ -372,12 +378,12 @@ reach the speaker, Monitor, dashboard transcript or session summary.
 
 Limits: Gemini is not told a reply was dropped, so it may refer to it later. Tool
 calls still run for overheard speech (only their spoken answer is dropped). A
-conversation must start with the name. Transcription errors on the name drop a
+conversation without the name depends on the model's judgment. Transcription errors on the name drop a
 reply that should have played; extend `NAME` in `addressing.py` if one recurs.
 
 Inputs: Gemini's input transcription, reply audio/transcript and the messages
 Ember sends on the existing session. Outputs: played or dropped replies, a log
-line. No device, model, file or network request is added. Disable with
+line, and the small model's request. No device or file is added. Disable with
 `only_when_addressed = false` in `device.toml` (also turns off proactive audio)
 or `BAYMAX_ADDRESS_GATE=0` in `.env` (keeps them). Tests:
 `tests/test_address_gate.py` (fake clock; the 2026-10-21 robot transcript through v10's

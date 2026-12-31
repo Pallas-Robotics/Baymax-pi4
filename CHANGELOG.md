@@ -1,5 +1,12 @@
 # MVP (unreleased)
 
+- Ember answers only what is said to it, not every conversation in the room (ember-004,
+  2026-12-31). When a reply is ready and nobody said Ember's name, a small Gemini model reads
+  the last few turns and decides whether the remark was meant for Ember; otherwise the reply is
+  not played. Facing Ember is not needed. Ember's name now also counts in Japanese and Korean.
+  If the small model can't answer within 1.5 s, Ember's name or speech within 8 s of Ember's
+  last words decides. `BAYMAX_ADDRESS_GATE=0` plays every reply again; `BAYMAX_ADDRESS_JUDGE=0`
+  keeps only the name and time rules (`features/conversational_ability/addressed.py`).
 - Ember no longer stays on "thinking" for ever. On ember-004 (2026-12-31) a gemini-3.8-live
   session went on hearing the room for almost five minutes without answering or ending the
   turn. After 45 s of that and a quiet moment (90 s in a room that is never quiet) Ember now

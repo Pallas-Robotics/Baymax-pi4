@@ -871,7 +871,7 @@ class ReconnectTests(unittest.TestCase):
                                                new_reply=lambda: False),
               "monitor": SimpleNamespace(emit=Mock(), finish_transcripts=Mock(),
                                                                          timing=Mock()),
-              "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "_address_gate": Mock(),
+              "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "_address_gate": Mock(settle=AsyncMock()),
               "_gemini_speaking_lock": threading.Lock(), "_gemini_speaking": False, "_go_away_at": None, "_stuck_reply": StuckReply()}
         with patch("test_public_core_integration.CORE", V10), patch("builtins.print"):
             receive = load_function("receive_audio", ns)

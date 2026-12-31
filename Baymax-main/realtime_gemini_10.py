@@ -482,6 +482,7 @@ if ONLY_WHEN_ADDRESSED:
 # Optional strict transcript gate. Off by default: its name/20 s rule drops
 # direct questions after an ordinary pause. Gemini still judges conversational intent.
 from features.conversational_ability.addressing import AddressGate, LISTEN_BACK_S
+from features.conversational_ability import addressed
 # A newer reply replaces what is still queued of an older one (BAYMAX_LATEST_REPLY_ONLY=0 keeps both).
 from features.conversational_ability import latest_reply
 _latest_reply = latest_reply.LatestReply(enabled=latest_reply.enabled())
@@ -513,7 +514,8 @@ def _nobody_spoke_since(since):
 
 # People recognition also holds replies while people talk to each other (conversation.py),
 # and replies to words nobody said (Gemini 3 answering room noise, _nobody_spoke_since).
-_address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "0") == "1",
+_address_gate = AddressGate(enabled=bool(ONLY_WHEN_ADDRESSED) and os.getenv("BAYMAX_ADDRESS_GATE", "1") != "0",
+                            judge=addressed.Judge() if addressed.enabled() else None,
                             side=lambda: bool(ONLY_WHEN_ADDRESSED) and _people.side_conversation(),
                             unheard=_nobody_spoke_since)
 
@@ -2367,6 +2369,7 @@ async def receive_audio(session):
                 if response.tool_call:
                     _reply_owed_since = time.monotonic()  # Gemini answers once it has the result
                     _stuck_reply.answered()
+                    await _address_gate.settle()
                     _address_gate.tool_call()
                     _latest_reply.tool_call()
                     _tool_calls_running += 1
@@ -2411,6 +2414,8 @@ async def receive_audio(session):
                         user_said.add(text)
                         for held in _address_gate.heard(text):
                             held()  # a held reply turned out to be meant for Ember
+                        if _address_gate.holding():
+                            await _address_gate.settle()
 
                         # Feed the idle timer: the user was just heard.
                         with _initiation_ts_lock:
@@ -2436,6 +2441,9 @@ async def receive_audio(session):
 
                 if server_content.interrupted:
                     continue  # Audio/text on this cancellation message belongs to the cancelled reply.
+
+                if server_content.output_transcription or server_content.model_turn:
+                    await _address_gate.settle()
 
                 # ── Output transcription (what GEMINI said) ──
                 if server_content.output_transcription:
@@ -2941,6 +2949,8 @@ async def run():
     client = genai.Client(
         api_key=API_KEY, http_options={"api_version": "v1alpha"}
     )
+    if _address_gate.judge is not None:
+        _address_gate.judge.client = client
     quick_failures = 0  # connections in a row that ended within QUICK_SESSION_S
     while True:
         started, set_up = time.monotonic(), False
