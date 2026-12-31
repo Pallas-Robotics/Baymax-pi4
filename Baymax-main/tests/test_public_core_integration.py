@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from features.conversational_ability.stuck_reply import StuckReply
 from features.toolkits import experimental
 
 CORE = Path(__file__).resolve().parents[1] / "realtime_gemini_10.py"
@@ -19,6 +20,9 @@ def load_function(name, namespace):
     node = next(n for n in tree.body
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name)
     module = ast.Module(body=[node], type_ignores=[])
+    if name in ("receive_audio", "between_turns", "_abandon_reply"):
+        for missing, value in (("_stuck_reply", StuckReply()), ("_tool_calls_running", 0), ("_last_loud_mic_ts", 0.0)):
+            namespace.setdefault(missing, value)
     exec(compile(module, str(CORE), "exec"), namespace)
     return namespace[name]
 
