@@ -29,6 +29,7 @@ from features.conversational_ability.timing import ConversationTiming
 import test_waiting_cue
 from test_public_core_integration import load_function
 from test_session import NEW, NOT_FOUND, OLD, QUOTA  # Gemini's model names and close reasons
+from features.conversational_ability.stuck_reply import StuckReply
 
 ROOT = Path(__file__).resolve().parents[1]
 V10 = ROOT / "realtime_gemini_10.py"
@@ -502,7 +503,7 @@ class ReconnectTests(unittest.TestCase):
     def abandon_namespace(self, gate, audio=b"old reply", speaking=True):
         namespace = {"_playback_lock": threading.Lock(), "_playback_buffer": audio, "_cut_off_prompts": [],
                      "_gemini_speaking_lock": threading.Lock(), "_gemini_speaking": speaking, "_address_gate": gate,
-                     "monitor": SimpleNamespace(timing=Mock())}
+                     "monitor": SimpleNamespace(timing=Mock()), "_stuck_reply": StuckReply()}
         with patch("test_public_core_integration.CORE", V10):
             load_function("_flush_playback", namespace)
             load_function("_abandon_reply", namespace)
@@ -585,7 +586,7 @@ class ReconnectTests(unittest.TestCase):
             "fall_alert_monitor": forever, "monitor_queues": forever, "between_turns": forever,
             "fall_worker": SimpleNamespace(alert_monitor=forever), "_shutdown_event": None,
             "connection_lost": connection_lost, "not_tried": not_tried, "RECONNECT_DELAY_S": 0.3, "QUICK_SESSION_S": 60.0,
-            "RECONNECT_MAX_DELAY_S": 4.8, "_go_away_at": None, "_connected_at": 0.0, "_startup_files_noted": True,
+            "RECONNECT_MAX_DELAY_S": 4.8, "_go_away_at": None, "_stuck_reply": StuckReply(), "_connected_at": 0.0, "_startup_files_noted": True,
             "live_models": live_models,
         }
         namespace.update(overrides)
@@ -871,7 +872,7 @@ class ReconnectTests(unittest.TestCase):
               "monitor": SimpleNamespace(emit=Mock(), finish_transcripts=Mock(),
                                                                          timing=Mock()),
               "_TurnTranscript": lambda *a: SimpleNamespace(flush=lambda: None), "_address_gate": Mock(),
-              "_gemini_speaking_lock": threading.Lock(), "_gemini_speaking": False, "_go_away_at": None}
+              "_gemini_speaking_lock": threading.Lock(), "_gemini_speaking": False, "_go_away_at": None, "_stuck_reply": StuckReply()}
         with patch("test_public_core_integration.CORE", V10), patch("builtins.print"):
             receive = load_function("receive_audio", ns)
             before = time.monotonic()
@@ -908,7 +909,7 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(retried, [True])
 
     def handed_over(self, quiet=True, handle_at=None, turn_done_at=0.0, go_away_at=100.0, now=101.0,
-                    connected_at=0.0, reply_until=0.0, models=None):
+                    connected_at=0.0, reply_until=0.0, models=None, stuck=None, loud_at=0.0, tools=0):
         """Whether the real between_turns() ends the connection within a few polls."""
         clock = SimpleNamespace(monotonic=lambda: now)
         ns = {"asyncio": asyncio, "time": clock, "_between_turns": lambda at: quiet, "_recalled": None,
@@ -916,6 +917,7 @@ class ReconnectTests(unittest.TestCase):
               "_go_away_at": go_away_at, "_turn_done_at": turn_done_at, "handle_received_at": lambda: handle_at,
               "_connected_at": connected_at, "BETWEEN_TURNS_POLL_S": 0.001, "GO_AWAY_HANDLE_WAIT_S": 3.0,
               "_user_turn": None, "_looked_up": None, "_memory_embedder": None, "live_models": live_models,
+              "_tool_calls_running": tools, "_stuck_reply": stuck or StuckReply(), "_last_loud_mic_ts": loud_at,
               "MEMORY_NOTES_ENABLED": False,  # the default; the GoAway handover works either way
               "_reply_audible_until": reply_until, "HANDOVER_AFTER_REPLY_S": 3.0, "HANDOVER_PATIENCE_S": 30.0}
         with patch("test_public_core_integration.CORE", V10):
@@ -934,6 +936,24 @@ class ReconnectTests(unittest.TestCase):
                 return asyncio.run(watch())
             finally:
                 self.printed = [str(c.args[0]) for c in printed.call_args_list if c.args]
+
+    def test_a_session_that_stopped_answering_is_left_for_a_fresh_one(self):
+        from features.conversational_ability import session
+
+        def waiting_since(at):
+            stuck = StuckReply()
+            stuck.heard(at)
+            return stuck
+        def left(**kwargs):
+            with patch.object(session, "forget") as forget:
+                moved = self.handed_over(quiet=False, go_away_at=None, now=200.0, **kwargs)
+            self.assertEqual(forget.called, moved)
+            return moved
+        self.assertTrue(left(stuck=waiting_since(150.0)))
+        self.assertFalse(left(stuck=waiting_since(170.0)))
+        self.assertFalse(left(stuck=waiting_since(150.0), loud_at=199.0))
+        self.assertTrue(left(stuck=waiting_since(100.0), loud_at=199.0))
+        self.assertFalse(left(stuck=waiting_since(100.0), tools=1))
 
     def test_after_a_goaway_the_connection_ends_only_at_a_quiet_moment(self):
         self.assertTrue(self.handed_over())                                # quiet, nothing to resume yet
@@ -996,7 +1016,7 @@ class ReconnectTests(unittest.TestCase):
         options = dict(load=("_between_turns", "_handover_due", "between_turns"),
                        _build_config=lambda: resumption.extend_config({}),
                        _recalled=None, _user_turn=None, _looked_up=None, _memories_given=set(),
-                       _reply_owed_since=None, _tool_calls_running=0, _last_loud_mic_ts=0.0, _last_user_speech_ts=0.0, _turn_done_at=0.0,
+                       _reply_owed_since=None, _tool_calls_running=0, _stuck_reply=StuckReply(), _last_loud_mic_ts=0.0, _last_user_speech_ts=0.0, _turn_done_at=0.0,
                        handle_received_at=resumption.handle_received_at, BETWEEN_TURNS_POLL_S=0.001,
                        BETWEEN_TURNS_QUIET_S=1.0, REPLY_OWED_MAX_S=15.0, GO_AWAY_HANDLE_WAIT_S=3.0,
                        MEMORY_NOTES_ENABLED=False, _reply_audible_until=0.0, HANDOVER_AFTER_REPLY_S=3.0,

@@ -1,5 +1,11 @@
 # MVP (unreleased)
 
+- Ember no longer stays on "thinking" for ever. On ember-004 (2026-12-31) a gemini-3.8-live
+  session went on hearing the room for almost five minutes without answering or ending the
+  turn. After 45 s of that and a quiet moment (90 s in a room that is never quiet) Ember now
+  starts a fresh session, which gets the recent conversation, and the thinking eyes stop
+  after 20 s. `BAYMAX_STUCK_REPLY=0` turns the fresh session off
+  (`features/conversational_ability/stuck_reply.py`).
 - "Ember, disengage" on a robot that never used it: the wake-word model (~41 MB) is now
   fetched in the background when Ember starts, not at the first disengage. On ember-001
   (2026-11-30) the first disengage started the download, the listener missed its 5 s

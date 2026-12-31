@@ -19,6 +19,7 @@ import uuid
 from features.conversational_ability import live_models
 from test_public_core_integration import CORE, load_function
 from features.person_recognition import people as person_recognition
+from features.conversational_ability.stuck_reply import StuckReply
 
 # People recognition off (test_mvp leaves BAYMAX_PEOPLE_RECOGNITION=1 set for later tests).
 RECOGNITION_OFF = SimpleNamespace(enabled=lambda: False, identity_memory=lambda text: False,
@@ -862,7 +863,7 @@ class ReceiveLoopTests(unittest.TestCase):
               "monitor": SimpleNamespace(emit=Mock(), transcribe=Mock(), timing=Mock()),
               "_TurnTranscript": lambda *a: SimpleNamespace(add=Mock(), flush=Mock()),
               "_initiation_ts_lock": threading.Lock(), "_recent_user_words_lock": threading.Lock(),
-              "_recent_user_words": [], "MEMORY_WORD_WINDOW": 30, "_memory_embedder": None,
+              "_recent_user_words": [], "MEMORY_WORD_WINDOW": 30, "_memory_embedder": None, "_stuck_reply": StuckReply(),
               "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False)}
         load_function("receive_audio", ns)
         with patch("builtins.print"), self.assertRaises(asyncio.CancelledError):
@@ -923,7 +924,7 @@ class RecalledMemoryTests(unittest.TestCase):
             "tracker_roundtrip": SimpleNamespace(record=Mock()), "_last_mic_send_ts": 0.0,
             "_last_robot_speech_ts": 0.0, "_last_user_speech_ts": 0.0, "_last_loud_mic_ts": 0.0,
             "_user_turn": None, "_user_turn_words": [], "_looked_up": None, "_recalled": None,
-            "_memories_given": set(), "_reply_owed_since": None, "_tool_calls_running": 0,
+            "_memories_given": set(), "_reply_owed_since": None, "_tool_calls_running": 0, "_stuck_reply": StuckReply(),
             "BETWEEN_TURNS_POLL_S": 0.01, "BETWEEN_TURNS_QUIET_S": 0.05, "REPLY_OWED_MAX_S": 15.0,
             "_go_away_at": None, "_turn_done_at": 0.0, "_startup_files_noted": True,  # no GoAway here (see test_v10_runtime)
             "_latest_reply": SimpleNamespace(reset=lambda: None, tool_call=lambda: None, heard=lambda text: None, new_reply=lambda: False),

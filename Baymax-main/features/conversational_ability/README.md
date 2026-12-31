@@ -60,6 +60,11 @@ language classifier, extra capture stream, model change or separate provider
 request is added. The existing remote-processing data flow is unchanged.
 
 It is enabled through the normal MVP persona, with no separate language toggle.
+
+**When Gemini stops answering** (`stuck_reply.py`): if Gemini goes on hearing people but gives no
+reply, tool call or end of turn for 45 s, Ember starts a fresh session at the next quiet moment (90 s
+at most), with the recent conversation in its instructions; each further try waits twice as long. Off
+with `BAYMAX_STUCK_REPLY=0`. Tests: `tests/test_stuck_reply.py`.
 An approved deployment/runtime restart picks up the prompt change. This guides
 reply generation; it does not fix transcription or verify pronunciation.
 The [Pi results](../../../docs/features/OPI4_LANGUAGE_RESULTS.md) record 80/81

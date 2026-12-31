@@ -221,6 +221,18 @@ class EyeTests(unittest.TestCase):
         self.eyes.event('thinking')
         self.assertFalse(self.eyes.thinking())
 
+    def test_thinking_ends_when_no_reply_ever_comes(self):
+        started = self.now
+        while self.now - started < 60:
+            self.eyes.event('thinking')
+            self.eyes.event('user_speech')
+            self.now += 3
+            self.assertEqual(self.eyes.mode(), 'thinking' if self.now - started <= 20 else 'normal')
+        self.eyes.event('reply_complete')
+        self.eyes.event('user_speech')
+        self.now += 3
+        self.assertEqual(self.eyes.mode(), 'thinking')
+
     def test_listening_interruption_reconnect_and_stop_clear_thinking(self):
         for event in ('listening', 'reconnecting', 'connecting', 'stopping', 'stopped'):
             self.eyes.event('thinking')
