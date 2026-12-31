@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from features.signal_filters import decimate
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODEL_DIR = os.path.join(ROOT, ".models", "voice")
 MODEL_SOURCE = "speechbrain/spkrec-ecapa-voxceleb"
@@ -73,6 +75,8 @@ def to_model_audio(audio, sample_rate):
     if audio.ndim == 2:
         audio = audio.mean(axis=1)            # channels -> mono
     if sample_rate != SAMPLE_RATE:
+        if int(sample_rate) % SAMPLE_RATE == 0:
+            return decimate(audio, int(sample_rate) // SAMPLE_RATE).astype(np.float32)
         from scipy.signal import resample_poly
         g = int(np.gcd(int(sample_rate), SAMPLE_RATE))
         audio = resample_poly(audio, SAMPLE_RATE // g, int(sample_rate) // g).astype(np.float32)

@@ -14,7 +14,7 @@
     {
       "directory": "Baymax-main/tests",
       "patterns": [
-        "test_pose_backend.py",
+        "test_pose_backend.py", "test_mediapipe_loader.py", "test_still_room.py",
         "test_pose_fall_defaults.py",
         "test_toolkit_fall_detection.py",
         "test_toolkit_vision_process.py"

@@ -84,6 +84,21 @@ class ResidualEchoTests(unittest.TestCase):
         self.assertFalse(enhancer.residual.enabled)
         self.assertTrue(np.all(output[480:] == 1))
 
+    def test_no_echo_search_while_the_mic_is_muted_for_embers_voice(self):
+        for muted in (True, False):
+            now = [100.0]
+            with patch.dict('os.environ', {'BAYMAX_COMFORT_NOISE': '0',
+                                           'BAYMAX_MUTE_MIC_DURING_REPLY': '1' if muted else '0'}):
+                enhancer = InputEnhancer(processor=FakeDSP(), clock=lambda: now[0])
+            enhancer.rendered(np.full(960, 1000, dtype=np.int16).tobytes())
+            with patch.object(enhancer.residual, 'process', wraps=enhancer.residual.process) as search:
+                output = enhancer.process(np.full(960, 1000, dtype=np.int16))
+                self.assertEqual(search.called, not muted)
+                self.assertEqual(bool(np.any(output)), not muted)
+                now[0] += 1.0
+                enhancer.process(np.full(960, 1000, dtype=np.int16))
+                self.assertTrue(search.called)
+
     def test_distinctive_prefix_overlap_warns_but_short_common_speech_does_not(self):
         robot = ['We can discuss your favorite books after breakfast.']
         self.assertTrue(transcript_overlap('We can discuss your favorite books', robot)['suspected'])
